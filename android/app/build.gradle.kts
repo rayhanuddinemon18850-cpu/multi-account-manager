@@ -1,6 +1,5 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 // GeckoView stable, verified against Mozilla's Maven repository
@@ -12,7 +11,7 @@ val geckoviewVersion = "159.0.20261102144711"
 
 android {
     namespace = "com.multiaccountmanager.app"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.multiaccountmanager.app"
@@ -46,9 +45,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-    kotlinOptions {
-        jvmTarget = "17"
     }
     packaging {
         resources {
