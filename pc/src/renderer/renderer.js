@@ -7,7 +7,7 @@ const DEFAULT_SETTINGS = {
   theme: 'system', accent: ACCENT_COLORS[0], sort: 'pinned',
   density: 'comfortable', fontSize: 14, sidebarWidth: 300,
   showEmail: true, collapsedGroups: [], categories: [], hiddenServices: [],
-  hiddenCategories: [], customPresets: [], metaUpdatedAt: '', readyFirst: true,
+  hiddenCategories: [], customPresets: [], metaUpdatedAt: '',
   accountOrder: [], updateUrl: '',
 };
 
@@ -73,44 +73,6 @@ function usageClass(percent) {
   return 'ok';
 }
 
-function resetCountdown(resetAt) {
-  const ms = Date.parse(resetAt || '');
-  if (Number.isNaN(ms)) return '';
-  const diff = ms - Date.now();
-  if (diff <= 0) return 'reset passed';
-  const minutes = Math.floor(diff / 60000);
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  if (days > 0) return 'resets in ' + days + 'd ' + hours + 'h';
-  if (hours > 0) return 'resets in ' + hours + 'h ' + mins + 'm';
-  return 'resets in ' + Math.max(1, mins) + 'm';
-}
-
-// "Reset 11:30 PM · in 2h 15m" — clock time + countdown, shown small
-// right under the account name. Passed reset -> "Reset done".
-function resetLine(resetAt) {
-  const ms = Date.parse(resetAt || '');
-  if (Number.isNaN(ms)) return '';
-  const clock = new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const diff = ms - Date.now();
-  if (diff <= 0) return 'Reset done · ' + clock;
-  const minutes = Math.floor(diff / 60000);
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  const left = days > 0 ? days + 'd ' + hours + 'h'
-    : hours > 0 ? hours + 'h ' + mins + 'm'
-    : Math.max(1, mins) + 'm';
-  const day = new Date(ms).toDateString() === new Date().toDateString() ? ''
-    : new Date(ms).toLocaleDateString([], { weekday: 'short' }) + ' ';
-  return 'Reset ' + day + clock + ' · in ' + left;
-}
-
-// Working set: accounts the user is working with now. Only working
-// accounts enter Ready to continue (reset time arrived -> click to open
-// and continue, top section); working accounts still waiting for their
-// reset sit in the Working section under it, with the countdown.
 function formatUsageTime(ms) {
   const totalMin = Math.floor((Number(ms) || 0) / 60000);
   if (totalMin < 1) return '';
@@ -120,15 +82,6 @@ function formatUsageTime(ms) {
 }
 function todayUsageMs(a){const d=new Date();const k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return a.usageDay===k?Math.max(0,Number(a.todayUsageMs)||0):0;}
 
-// Non-working accounts stay in their pinned/group sections, dimmed while
-// a working set exists, so the wrong account is not clicked by mistake.
-function isReady(account) {
-  const ms = Date.parse(account.resetAt || '');
-  return Boolean(account.working) && !Number.isNaN(ms) && ms <= Date.now();
-}
-function isWaiting(account) {
-  return Boolean(account.working) && !isReady(account);
-}
 
 const USAGE_SEGMENTS = 20;
 
@@ -141,15 +94,6 @@ function compareAccounts(a, b) {
     if (ai !== -1 || bi !== -1) {
       return (ai === -1 ? 1e9 : ai) - (bi === -1 ? 1e9 : bi);
     }
-    return a.name.localeCompare(b.name);
-  }
-  if (sort === 'reset') {
-    const am = Date.parse(a.resetAt || '');
-    const bm = Date.parse(b.resetAt || '');
-    const aHas = !Number.isNaN(am);
-    const bHas = !Number.isNaN(bm);
-    if (aHas && bHas && am !== bm) return am - bm; // soonest (incl. passed) first
-    if (aHas !== bHas) return aHas ? -1 : 1; // no reset time goes last
     return a.name.localeCompare(b.name);
   }
   if (sort === 'usage') {
@@ -170,21 +114,12 @@ function compareAccounts(a, b) {
   return a.name.localeCompare(b.name);
 }
 
-function renderAccountItem(account, sectionKind) {
-  const ready = sectionKind === 'ready';
-  const waiting = sectionKind === 'waiting';
-  const dimmed = !account.working && state.accounts.some((a) => a.working);
+function renderAccountItem(account) {
   const s = settings();
   const preset = presetById(account.service);
   const item = document.createElement('div');
-  item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '')
-    + (ready ? ' ready' : '') + (waiting ? ' waiting' : '')
-    + (dimmed ? ' dimmed' : '');
-  item.title = ready
-    ? 'Ready to continue - click to open ' + account.name
-    : waiting
-      ? 'Working - waiting for reset. Click to open ' + account.name
-      : 'Open ' + account.name;
+  item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '');
+  item.title = 'Open ' + account.name;
 
   const dot = document.createElement('div');
   dot.className = 'account-dot avatar-clickable';
@@ -209,21 +144,6 @@ function renderAccountItem(account, sectionKind) {
   nameEl.className = 'account-name';
   nameEl.textContent = account.name;
   nameRow.appendChild(nameEl);
-  if (ready) {
-    const readyBadge = document.createElement('span');
-    readyBadge.className = 'ready-badge';
-    readyBadge.textContent = 'Ready';
-    nameRow.appendChild(readyBadge);
-  }
-  if (account.working) {
-    // Only accounts actually working get this badge (pulsing green dot).
-    const workBadge = document.createElement('span');
-    workBadge.className = 'working-badge';
-    const dotEl = document.createElement('span');
-    dotEl.className = 'working-dot';
-    workBadge.append(dotEl, document.createTextNode('Working'));
-    nameRow.appendChild(workBadge);
-  }
   const dualUsage = account.usagePercent != null && account.extraUsagePercent != null;
   if (account.usagePercent != null && !dualUsage) {
     const pctEl = document.createElement('span');
@@ -233,22 +153,6 @@ function renderAccountItem(account, sectionKind) {
   }
   meta.appendChild(nameRow);
 
-  const countdown = resetCountdown(account.resetAt);
-  // Reset time line: always on the card, click to quick-set.
-  const resetBtn = document.createElement('button');
-  resetBtn.type = 'button';
-  const line = resetLine(account.resetAt);
-  resetBtn.className = 'reset-line' + (line ? '' : ' reset-line-empty')
-    + (line.startsWith('Reset done') ? ' reset-done' : '');
-  resetBtn.textContent = line ? '⏰ ' + line : '⏰ Set reset time';
-  resetBtn.title = line
-    ? 'Limit resets ' + new Date(account.resetAt).toLocaleString() + ' — click to change'
-    : 'Set when this account\'s limit resets';
-  resetBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openResetDialog(account);
-  });
-  meta.appendChild(resetBtn);
   const subEl = document.createElement('div');
   subEl.className = 'account-sub';
   if (dualUsage) {
@@ -260,7 +164,7 @@ function renderAccountItem(account, sectionKind) {
       s.showEmail ? account.emailLabel : '',
       account.usageNote, account.extraUsageNote].filter(Boolean).join(' · ');
   } else {
-    // Sub line: service/email, then reset countdown and note.
+    // Sub line: service/email and note.
     const subParts = [s.showEmail && account.emailLabel
       ? preset.name + ' - ' + account.emailLabel
       : preset.name];
@@ -307,7 +211,6 @@ function renderAccountItem(account, sectionKind) {
     bars.append(
       buildThinBar(account.usagePercent,
         'Free: ' + account.usagePercent + '% used'
-        + (countdown ? ' · ' + countdown : '')
         + (account.usageNote ? ' · ' + account.usageNote : ''), false),
       buildThinBar(account.extraUsagePercent,
         'Referral: ' + account.extraUsagePercent + '% used'
@@ -317,7 +220,6 @@ function renderAccountItem(account, sectionKind) {
   } else if (account.usagePercent != null) {
     meta.appendChild(buildBar(account.usagePercent,
       account.usagePercent + '% used'
-      + (countdown ? ' · ' + countdown : '')
       + (account.usageNote ? ' · ' + account.usageNote : ''), false));
   }
   // Second tracker alone: extra / referral tokens, small bar labeled Extra.
@@ -367,20 +269,7 @@ function renderAccountItem(account, sectionKind) {
     })
   );
 
-  // Quick Working toggle, always visible on the card.
-  const workBtn = document.createElement('button');
-  workBtn.type = 'button';
-  workBtn.className = 'working-toggle' + (account.working ? ' on' : '');
-  workBtn.textContent = account.working ? 'Stop' : '○ Work';
-  workBtn.title = account.working
-    ? 'Remove from working set'
-    : 'Add to working set (accounts I am using now)';
-  workBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    window.api.toggleWorking(account.id);
-  });
-
-  item.append(dot, meta, workBtn);
+  item.append(dot, meta);
   if (account.pinned) {
     const star = document.createElement('span');
     star.className = 'pin-star';
@@ -441,7 +330,7 @@ function render() {
   const visible = state.accounts.filter((a) => {
     if (filter.value !== 'all' && a.service !== filter.value) return false;
     if (!query) return true;
-    return [a.name, a.emailLabel, a.group || '', a.usageNote || '', a.extraUsageNote || '', a.extraUsagePercent != null ? 'extra referral' : '', a.working ? 'working' : '', presetById(a.service).name]
+    return [a.name, a.emailLabel, a.group || '', a.usageNote || '', a.extraUsageNote || '', a.extraUsagePercent != null ? 'extra referral' : '', presetById(a.service).name]
       .join(' ').toLowerCase().includes(query);
   });
 
@@ -454,38 +343,16 @@ function render() {
     list.appendChild(empty);
   }
 
-  // Sections: Ready to continue first (working + reset time arrived;
-  // click to open and continue), then Working (working, still waiting
-  // for reset, soonest reset first), then pinned, then one collapsible
-  // section per group (ungrouped last). Working accounts leave their
-  // normal section; non-working accounts never enter Ready and are
-  // dimmed while a working set exists. Searching shows all expanded.
+  // Sections: pinned first, then one collapsible section per group
+  // (ungrouped last). Searching shows all expanded.
   const s = settings();
   const collapsed = new Set(s.collapsedGroups || []);
   const sections = [];
-  const ready = (s.readyFirst === false ? [] : visible.filter(isReady))
-    .sort((a, b) => Date.parse(a.resetAt) - Date.parse(b.resetAt)
-      || a.name.localeCompare(b.name));
-  if (ready.length) {
-    sections.push({ key: '__ready', title: '▶ Ready to continue', accounts: ready, kind: 'ready' });
-  }
-  const waiting = visible.filter(isWaiting).sort((a, b) => {
-    const am = Date.parse(a.resetAt || '');
-    const bm = Date.parse(b.resetAt || '');
-    const aHas = !Number.isNaN(am);
-    const bHas = !Number.isNaN(bm);
-    if (aHas && bHas && am !== bm) return am - bm; // soonest reset first
-    if (aHas !== bHas) return aHas ? -1 : 1; // no reset time goes last
-    return a.name.localeCompare(b.name);
-  });
-  if (waiting.length) {
-    sections.push({ key: '__working', title: '⏳ Working — waiting for reset', accounts: waiting, kind: 'waiting' });
-  }
-  const pinned = visible.filter((a) => a.pinned && !a.working).sort(compareAccounts);
+  const pinned = visible.filter((a) => a.pinned).sort(compareAccounts);
   if (pinned.length) sections.push({ key: '__pinned', title: '★ Pinned', accounts: pinned });
   const byGroup = new Map();
   for (const account of visible) {
-    if (account.pinned || account.working) continue;
+    if (account.pinned) continue;
     const group = (account.group || '').trim();
     if (!byGroup.has(group)) byGroup.set(group, []);
     byGroup.get(group).push(account);
@@ -510,8 +377,7 @@ function render() {
   for (const section of sections) {
     const isCollapsed = !query && collapsed.has(section.key);
     const header = document.createElement('button');
-    header.className = 'group-header' + (section.kind === 'ready' ? ' ready-header' : '')
-      + (section.kind === 'waiting' ? ' working-header' : '');
+    header.className = 'group-header';
     header.title = isCollapsed ? 'Expand group' : 'Collapse group';
     const arrow = document.createElement('span');
     arrow.textContent = isCollapsed ? '▸' : '▾';
@@ -658,9 +524,7 @@ function openAccountDialog(account) {
   renderDialogColor();
   $('fIcon').value = account ? (account.icon || '') : '';
   $('fPinned').checked = Boolean(account && account.pinned);
-  $('fWorking').checked = Boolean(account && account.working);
   $('fUsagePercent').value = account && account.usagePercent != null ? account.usagePercent : '';
-  $('fResetAt').value = account && account.resetAt ? toLocalInputValue(account.resetAt) : '';
   $('fUsageNote').value = account ? (account.usageNote || '') : '';
   $('fExtraUsagePercent').value = account && account.extraUsagePercent != null ? account.extraUsagePercent : '';
   $('fExtraUsageNote').value = account ? (account.extraUsageNote || '') : '';
@@ -704,9 +568,10 @@ $('dialogSave').addEventListener('click', async () => {
     icon: $('fIcon').value,
     avatar: dialogAvatar,
     pinned: $('fPinned').checked,
-    working: $('fWorking').checked,
+    // working/resetAt kept in data for sync compatibility; no UI (v1.1.11).
+    working: Boolean(editingId && (state.accounts.find((a) => a.id === editingId) || {}).working),
     usagePercent: $('fUsagePercent').value === '' ? null : Number($('fUsagePercent').value),
-    resetAt: $('fResetAt').value ? new Date($('fResetAt').value).toISOString() : '',
+    resetAt: editingId ? ((state.accounts.find((a) => a.id === editingId) || {}).resetAt || '') : '',
     usageNote: $('fUsageNote').value,
     extraUsagePercent: $('fExtraUsagePercent').value === '' ? null : Number($('fExtraUsagePercent').value),
     extraUsageNote: $('fExtraUsageNote').value,
@@ -803,12 +668,21 @@ function promptText(title, label, initial) {
 }
 function closePrompt(value) {
   $('promptDialog').classList.add('hidden');
-  window.api.setDialogOpen(false);
+  // The prompt can open on top of Settings (add custom preset); only
+  // restore the native account view when no other dialog is open,
+  // otherwise it would cover Settings.
+  if ($('settingsDialog').classList.contains('hidden')) {
+    window.api.setDialogOpen(false);
+  }
   if (promptResolve) promptResolve(value);
   promptResolve = null;
 }
 $('promptCancel').addEventListener('click', () => closePrompt(null));
 $('promptOk').addEventListener('click', () => closePrompt($('promptInput').value.trim()));
+$('promptInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') closePrompt($('promptInput').value.trim());
+  else if (e.key === 'Escape') closePrompt(null);
+});
 $('addCategoryBtn').addEventListener('click', async () => {
   const name = await promptText('Add category', 'Category name', '');
   if (!name) return;
@@ -827,7 +701,6 @@ function fillSettingsDialog() {
   $('sSidebarWidth').value = s.sidebarWidth;
   $('sSidebarVal').textContent = s.sidebarWidth;
   $('sShowEmail').checked = s.showEmail;
-  $('sReadyFirst').checked = s.readyFirst !== false;
   $('sUpdateUrl').value = s.updateUrl || '';
   $('sAppVersion').textContent = state.appVersion || '';
   renderSwatches('sAccentRow', ACCENT_COLORS, s.accent, false, async (color) => {
@@ -1023,75 +896,10 @@ $('firebaseCheckVerifyBtn').addEventListener('click', async () => {
   try { await window.api.firebaseCheckVerification(); } catch (_) { /* shown via state */ }
 });
 
-// ---- Quick reset-time dialog (clock on card) ----
-let resetDialogId = null;
-function openResetDialog(account) {
-  resetDialogId = account.id;
-  $('resetDialogTitle').textContent = 'Reset time — ' + account.name;
-  $('fQuickResetAt').value = account.resetAt ? toLocalInputValue(account.resetAt) : '';
-  $('resetDialog').classList.remove('hidden');
-  window.api.setDialogOpen(true);
-}
-function closeResetDialog() {
-  $('resetDialog').classList.add('hidden');
-  window.api.setDialogOpen(false);
-  resetDialogId = null;
-}
-async function saveQuickReset(iso) {
-  if (!resetDialogId) return;
-  await window.api.setResetAt(resetDialogId, iso);
-  closeResetDialog();
-}
-document.querySelectorAll('[data-reset-hours]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const hours = Number(btn.getAttribute('data-reset-hours'));
-    saveQuickReset(new Date(Date.now() + hours * 3600000).toISOString());
-  });
-});
-$('resetSave').addEventListener('click', () => {
-  saveQuickReset($('fQuickResetAt').value
-    ? new Date($('fQuickResetAt').value).toISOString() : '');
-});
-$('resetClear').addEventListener('click', () => saveQuickReset(''));
-$('resetCancel').addEventListener('click', closeResetDialog);
-
-// ---- Limit resets view ----
-function openLimitResets() {
-  const list = $('limitResetsList');
-  list.innerHTML = '';
-  const withReset = state.accounts
-    .filter((a) => a.resetAt)
-    .sort((a, b) => Date.parse(a.resetAt) - Date.parse(b.resetAt));
-  if (!withReset.length) {
-    list.textContent = 'No accounts have a limit reset time yet. Tap the clock on an account card to set one.';
-  }
-  for (const account of withReset) {
-    const row = document.createElement('div');
-    row.className = 'account-sub';
-    const used = formatUsageTime(account.totalUsageMs);
-    row.textContent = account.name
-      + (account.usagePercent != null ? ' · ' + account.usagePercent + '% used' : '')
-      + ' · ' + resetLine(account.resetAt)
-      + (used ? ' · ' + used : '');
-    list.appendChild(row);
-  }
-  $('limitResetsDialog').classList.remove('hidden');
-  window.api.setDialogOpen(true);
-}
-$('limitResetsBtn').addEventListener('click', openLimitResets);
-$('sReadyFirst').addEventListener('change', async () => {
-  await window.api.updateSettings({ readyFirst: $('sReadyFirst').checked });
-});
+// ---- Status overview ----
 $('statusBtn').addEventListener('click', async () => {
-  const now = Date.now();
   const lines = state.accounts.map((a) => {
-    const reset = a.resetAt ? Date.parse(a.resetAt) : NaN;
-    const status = a.working
-      ? (!Number.isNaN(reset) && reset <= now ? '▶ Ready'
-        : '● Working' + (!Number.isNaN(reset)
-          ? ' · reset ' + new Date(reset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''))
-      : '○ Idle';
-    return a.name + ' — ' + status
+    return a.name
       + (a.usagePercent != null ? ' · ' + a.usagePercent + '%' : '')
       + (formatUsageTime(todayUsageMs(a)) ? ' · Today ' + formatUsageTime(todayUsageMs(a)).replace(/^Used /,'') : '')
       + ((a.group || '') ? ' · ' + a.group : '');
@@ -1099,11 +907,6 @@ $('statusBtn').addEventListener('click', async () => {
   await promptText('Status overview (' + state.accounts.length + ' accounts)',
     lines.join('\n') || 'No accounts yet', '');
 });
-$('limitResetsClose').addEventListener('click', () => {
-  $('limitResetsDialog').classList.add('hidden');
-  window.api.setDialogOpen(false);
-});
-
 // ---- PIN dialog ----
 function openPinDialog() {
   $('pinError').textContent = '';
@@ -1229,8 +1032,4 @@ window.api.onState((next) => {
   state = next;
   render();
 });
-// Keep reset countdowns fresh.
-setInterval(() => {
-  if (state.accounts.some((a) => a.resetAt)) render();
-}, 60000);
 window.api.getState();
