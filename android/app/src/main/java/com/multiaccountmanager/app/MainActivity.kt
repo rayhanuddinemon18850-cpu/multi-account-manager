@@ -26,6 +26,8 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
@@ -94,6 +96,12 @@ class MainActivity : Activity() {
     private lateinit var firebaseVerifyButton: Button
     private lateinit var firebaseCheckVerifyButton: Button
     private var activeSince: Long = 0L // usage-time tracking (local only)
+    private var serviceFilter: String = "all" // service filter chip
+    private lateinit var chipRow: LinearLayout
+    private lateinit var emptyView: LinearLayout
+    private lateinit var emptyTitle: TextView
+    private lateinit var emptyText: TextView
+    private lateinit var subtitleLabel: TextView
 
     // Palette, recomputed from settings in applyPalette().
     private var bg = Color.parseColor("#0F172A")
@@ -213,21 +221,33 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        titleRow.addView(TextView(this).apply {
+        titleRow.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            contentDescription = "App icon"
+        }, LinearLayout.LayoutParams(dp(46), dp(46)).apply { rightMargin = dp(12) })
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(TextView(this).apply {
             text = "Multi Account Manager"
-            textSize = (settings.fontSize + 7).toFloat()
+            textSize = (settings.fontSize + 6).toFloat()
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(textColor)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            maxLines = 1
+        })
+        subtitleLabel = TextView(this).apply {
+            textSize = (settings.fontSize - 3).toFloat()
+            setTextColor(muted)
+        }
+        titleCol.addView(subtitleLabel)
+        titleRow.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         titleRow.addView(Button(this).apply {
-            text = "⚙ Settings"
+            text = "⚙"
             setTextColor(textColor)
             background = rounded(panel, border)
             setOnClickListener { showSettingsDialog() }
         })
         layout.addView(titleRow)
         layout.addView(TextView(this).apply {
-            text = "Each account keeps its own logged-in session. Tap an account to open it; tap Work to mark accounts you are using now; long-press for pin / edit / log out / delete."
+            text = "Each account keeps its own logged-in session. Tap to open, Work to mark in-use, long-press for pin / edit / log out / delete."
             textSize = (settings.fontSize - 2).toFloat()
             setTextColor(muted)
             setPadding(0, dp(4), 0, dp(14))
@@ -249,6 +269,17 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(12) })
 
+        chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        layout.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
+
         accountListView = ListView(this).apply {
             divider = null
             dividerHeight = if (settings.density == "compact") dp(4) else dp(8)
@@ -260,16 +291,66 @@ class MainActivity : Activity() {
                 true
             }
         }
-        layout.addView(accountListView, LinearLayout.LayoutParams(
+        emptyView = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+            background = rounded(panel, border, radiusDp = 16)
+            visibility = View.GONE
+        }
+        emptyView.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            alpha = 0.9f
+        }, LinearLayout.LayoutParams(dp(72), dp(72)).apply { bottomMargin = dp(14) })
+        emptyTitle = TextView(this).apply {
+            textSize = (settings.fontSize + 3).toFloat()
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+        }
+        emptyView.addView(emptyTitle)
+        emptyText = TextView(this).apply {
+            textSize = (settings.fontSize - 2).toFloat()
+            setTextColor(muted)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(16))
+        }
+        emptyView.addView(emptyText)
+        emptyView.addView(Button(this).apply {
+            text = "+  Add account"
+            setTextColor(Color.WHITE)
+            background = rounded(accent, accent, radiusDp = 999)
+            setPadding(dp(22), dp(10), dp(22), dp(10))
+            setOnClickListener { showAccountDialog(null) }
+        })
+        val listFrame = FrameLayout(this)
+        listFrame.addView(accountListView, matchParent())
+        listFrame.addView(emptyView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ))
+        layout.addView(listFrame, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
+        // Prominent Firebase sync card (like the PC sidebar box).
+        val syncCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(panel, accent, radiusDp = 16)
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        syncCard.addView(TextView(this).apply {
+            text = "☁  Account sync"
+            textSize = (settings.fontSize).toFloat()
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(textColor)
+        })
         firebaseStatusLabel = TextView(this).apply {
             textSize = (settings.fontSize - 3).toFloat()
             setTextColor(muted)
-            setPadding(dp(2), dp(10), dp(2), dp(6))
+            setPadding(0, dp(4), 0, dp(8))
         }
-        layout.addView(firebaseStatusLabel)
+        syncCard.addView(firebaseStatusLabel)
         val firebaseRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         firebaseLoginButton = Button(this).apply {
             text = "Log in / Register"
@@ -294,7 +375,7 @@ class MainActivity : Activity() {
             setOnClickListener { confirmFirebaseLogout() }
         }
         firebaseRow.addView(firebaseLogoutButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        layout.addView(firebaseRow)
+        syncCard.addView(firebaseRow)
         val verifyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         firebaseVerifyButton = Button(this).apply {
             text = "Resend verification"
@@ -312,41 +393,88 @@ class MainActivity : Activity() {
         }
         verifyRow.addView(firebaseCheckVerifyButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             .apply { topMargin = dp(8) })
-        layout.addView(verifyRow)
-        layout.addView(Button(this).apply {
-            text = "Limit resets"
+        syncCard.addView(verifyRow)
+        layout.addView(syncCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(10) })
+        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        bottomRow.addView(Button(this).apply {
+            text = "⏰ Limit resets"
             setTextColor(textColor)
             background = rounded(panel, border)
             setOnClickListener { showLimitResets() }
-        }, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
-
-        layout.addView(Button(this).apply {
-            text = "Check for updates"
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { rightMargin = dp(8) })
+        bottomRow.addView(Button(this).apply {
+            text = "⬆ Updates"
             setTextColor(textColor)
             background = rounded(panel, border)
             setOnClickListener { checkForUpdates() }
-        }, LinearLayout.LayoutParams(
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        layout.addView(bottomRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(8) })
 
         layout.addView(Button(this).apply {
             text = "+  Add account"
+            textSize = (settings.fontSize + 1).toFloat()
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = rounded(accent, accent)
+            background = rounded(accent, accent, radiusDp = 999)
+            setPadding(dp(20), dp(12), dp(20), dp(12))
             setOnClickListener { showAccountDialog(null) }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(12) })
+        ).apply { topMargin = dp(10) })
 
         return layout
     }
 
+    /** Service filter chips: All + each service that has accounts. */
+    private fun rebuildChips() {
+        if (!::chipRow.isInitialized) return
+        chipRow.removeAllViews()
+        val services = Presets.all.filter { preset ->
+            accounts.any { it.service == preset.id }
+        }
+        if (serviceFilter != "all" && services.none { it.id == serviceFilter }) {
+            serviceFilter = "all"
+        }
+        fun chip(id: String, label: String, count: Int, color: Int) {
+            val selected = serviceFilter == id
+            chipRow.addView(Button(this).apply {
+                text = "$label ($count)"
+                textSize = (settings.fontSize - 3).toFloat()
+                if (selected) setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (selected) Color.WHITE else textColor)
+                background = rounded(
+                    if (selected) color else panel,
+                    if (selected) color else border,
+                    radiusDp = 999
+                )
+                setPadding(dp(14), dp(5), dp(14), dp(5))
+                minWidth = 0
+                minimumWidth = 0
+                setOnClickListener {
+                    serviceFilter = id
+                    refreshList()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8) })
+        }
+        chip("all", "All", accounts.size, accent)
+        services.forEach { preset ->
+            chip(preset.id, preset.name, accounts.count { it.service == preset.id }, preset.color)
+        }
+    }
+
     private fun visibleAccounts(): List<Account> {
+        val byService = if (serviceFilter == "all") accounts
+            else accounts.filter { it.service == serviceFilter }
         val query = searchInput.text.toString().trim().lowercase()
-        if (query.isEmpty()) return accounts
-        return accounts.filter {
+        if (query.isEmpty()) return byService
+        return byService.filter {
             listOf(it.name, it.emailLabel, it.group, it.usageNote, it.extraUsageNote,
                 if (it.extraUsagePercent != null) "extra referral" else "",
                 if (it.working) "working" else "", Presets.byId(it.service).name)
@@ -496,7 +624,31 @@ class MainActivity : Activity() {
                     "Account sync (Firebase): not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync."
             }
         }
+        if (::subtitleLabel.isInitialized) {
+            val working = accounts.count { it.working }
+            subtitleLabel.text = when {
+                accounts.isEmpty() -> "No accounts yet"
+                working > 0 -> "${accounts.size} accounts · $working working"
+                else -> "${accounts.size} accounts"
+            }
+        }
+        rebuildChips()
         rows = buildRows(visibleAccounts())
+        if (::emptyView.isInitialized) {
+            val empty = rows.isEmpty()
+            emptyView.visibility = if (empty) View.VISIBLE else View.GONE
+            accountListView.visibility = if (empty) View.GONE else View.VISIBLE
+            if (empty) {
+                if (accounts.isEmpty()) {
+                    emptyTitle.text = "No accounts yet"
+                    emptyText.text = "Add your first account and sign in once — " +
+                        "it stays logged in, separate from every other account."
+                } else {
+                    emptyTitle.text = "Nothing matches"
+                    emptyText.text = "Try a different search or service filter."
+                }
+            }
+        }
         val compact = settings.density == "compact"
         accountListView.adapter = object : ArrayAdapter<Row>(this, 0, rows) {
             override fun isEnabled(position: Int): Boolean = rows[position] is Row.Item
@@ -504,7 +656,7 @@ class MainActivity : Activity() {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 return when (val row = rows[position]) {
                     is Row.Header -> TextView(this@MainActivity).apply {
-                        text = "${row.title}  (${row.count})"
+                        text = "${row.title}   ${row.count}"
                         textSize = (settings.fontSize - 3).toFloat()
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(when (row.kind) {
@@ -517,9 +669,6 @@ class MainActivity : Activity() {
                     is Row.Item -> accountRow(row.account, compact, row.kind)
                 }
             }
-        }
-        if (accounts.isEmpty()) {
-            Toast.makeText(this, "No accounts yet. Add your first account below.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -607,10 +756,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(dotColor)
-            }
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(dotColor, accent)
+            ).apply { shape = GradientDrawable.OVAL }
         }, LinearLayout.LayoutParams(dp(dotSize), dp(dotSize)).apply { rightMargin = dp(12) })
 
         val meta = LinearLayout(this).apply {
