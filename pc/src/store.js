@@ -22,6 +22,13 @@ function defaultSettings() {
     sidebarWidth: 300, // px, 220-420
     showEmail: true,
     collapsedGroups: [],
+    categories: [], // named categories (incl. empty ones); synced via meta
+    hiddenServices: [], // built-in preset ids the user hid; synced
+    hiddenCategories: [], // category names hidden from sidebar; synced
+    customPresets: [], // user presets {id,name,url,color}; synced
+    metaUpdatedAt: '', // last categories/hidden/presets change (sync merge)
+    readyFirst: true, // Ready accounts sorted to top section
+    accountOrder: [], // manual drag order of account ids; synced via meta
     // Auto-update check link (local only, editable in Settings).
     updateUrl: DEFAULT_UPDATE_URL,
   };
@@ -33,7 +40,7 @@ function sanitizeSettings(input, base) {
   const src = input || {};
   if (['system', 'dark', 'light'].includes(src.theme)) out.theme = src.theme;
   if (/^#[0-9a-fA-F]{6}$/.test(String(src.accent || ''))) out.accent = String(src.accent).toLowerCase();
-  if (['pinned', 'name', 'recent', 'reset', 'usage'].includes(src.sort)) out.sort = src.sort;
+  if (['pinned', 'name', 'recent', 'reset', 'usage', 'manual'].includes(src.sort)) out.sort = src.sort;
   if (['comfortable', 'compact'].includes(src.density)) out.density = src.density;
   if (Number.isFinite(Number(src.fontSize))) {
     out.fontSize = Math.min(18, Math.max(12, Math.round(Number(src.fontSize))));
@@ -45,6 +52,23 @@ function sanitizeSettings(input, base) {
   if (Array.isArray(src.collapsedGroups)) {
     out.collapsedGroups = [...new Set(src.collapsedGroups.map((g) => String(g)))];
   }
+  const strList = (v, max) => [...new Set((Array.isArray(v) ? v : [])
+    .map((g) => String(g).trim().slice(0, max)).filter(Boolean))];
+  if (Array.isArray(src.categories)) out.categories = strList(src.categories, 60);
+  if (Array.isArray(src.hiddenServices)) out.hiddenServices = strList(src.hiddenServices, 60);
+  if (Array.isArray(src.hiddenCategories)) out.hiddenCategories = strList(src.hiddenCategories, 60);
+  if (Array.isArray(src.customPresets)) {
+    out.customPresets = src.customPresets.filter((p) => p && p.id && p.name)
+      .slice(0, 50).map((p) => ({
+        id: String(p.id).slice(0, 60),
+        name: String(p.name).trim().slice(0, 60),
+        url: /^https?:\/\//i.test(String(p.url || '')) ? String(p.url).trim().slice(0, 500) : '',
+        color: sanitizeColor(p.color) || '#64748b',
+      }));
+  }
+  if (typeof src.metaUpdatedAt === 'string') out.metaUpdatedAt = src.metaUpdatedAt;
+  if (typeof src.readyFirst === 'boolean') out.readyFirst = src.readyFirst;
+  if (Array.isArray(src.accountOrder)) out.accountOrder = strList(src.accountOrder, 80);
   if (typeof src.updateUrl === 'string') {
     const url = src.updateUrl.trim().slice(0, 500);
     // Empty resets to the default link; only http(s) links are kept.
@@ -66,6 +90,19 @@ function sanitizeColor(value) {
 }
 function sanitizeIcon(value) {
   return String(value || '').trim().slice(0, 2).toUpperCase();
+}
+// Avatar: '' = icon letters/initials; a single emoji; or a small
+// data:image (resized to 96px by the UI, capped here) so it can sync
+// with the account list without bloating it.
+const AVATAR_IMAGE_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+function sanitizeAvatar(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  if (v.startsWith('data:image/')) {
+    return v.length <= 90000 && AVATAR_IMAGE_RE.test(v) ? v : '';
+  }
+  // Emoji / short symbol (one grapheme-ish, allow ZWJ sequences).
+  return v.length <= 16 && !/[<>"'\s]/.test(v) ? v : '';
 }
 
 // Usage tracker (manual, per account): usagePercent is an integer 0-100
@@ -114,6 +151,7 @@ class Store {
             category: a.category || a.group || '',
             color: sanitizeColor(a.color),
             icon: sanitizeIcon(a.icon),
+            avatar: sanitizeAvatar(a.avatar),
             pinned: Boolean(a.pinned),
             working: Boolean(a.working),
             usagePercent: sanitizeUsagePercent(a.usagePercent),
@@ -123,6 +161,8 @@ class Store {
             extraUsageNote: sanitizeUsageNote(a.extraUsageNote),
             lastUsedAt: a.lastUsedAt || '',
             totalUsageMs: Math.max(0, Number(a.totalUsageMs) || 0), // local only, never synced
+            todayUsageMs: Math.max(0, Number(a.todayUsageMs) || 0),
+            usageDay: /^\d{4}-\d{2}-\d{2}$/.test(String(a.usageDay||'')) ? a.usageDay : '',
             updatedAt: a.updatedAt || a.createdAt || new Date(0).toISOString(),
           })),
           pin: parsed.pin || null,
@@ -158,7 +198,7 @@ class Store {
     return found ? { ...found } : null;
   }
 
-  addAccount({ name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote, extraUsagePercent, extraUsageNote }) {
+  addAccount({ name, service, emailLabel, startUrl, group, color, icon, avatar, pinned, working, usagePercent, resetAt, usageNote, extraUsagePercent, extraUsageNote }) {
     const now = new Date().toISOString();
     const account = {
       id: crypto.randomUUID(),
@@ -170,6 +210,7 @@ class Store {
       category: String(group || '').trim(),
       color: sanitizeColor(color),
       icon: sanitizeIcon(icon),
+      avatar: sanitizeAvatar(avatar),
       pinned: Boolean(pinned),
       working: Boolean(working),
       usagePercent: sanitizeUsagePercent(usagePercent),
@@ -179,6 +220,8 @@ class Store {
       extraUsageNote: sanitizeUsageNote(extraUsageNote),
       lastUsedAt: '',
       totalUsageMs: 0,
+      todayUsageMs: 0,
+      usageDay: '',
       createdAt: now,
       updatedAt: now,
     };
@@ -189,7 +232,7 @@ class Store {
     return { ...account };
   }
 
-  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote, extraUsagePercent, extraUsageNote }) {
+  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, avatar, pinned, working, usagePercent, resetAt, usageNote, extraUsagePercent, extraUsageNote }) {
     const account = this.data.accounts.find((a) => a.id === id);
     if (!account) throw new Error('Account not found.');
     const next = {
@@ -201,6 +244,7 @@ class Store {
       category: String(group || '').trim(),
       color: sanitizeColor(color),
       icon: sanitizeIcon(icon),
+      avatar: sanitizeAvatar(avatar),
       pinned: Boolean(pinned),
       working: Boolean(working),
       usagePercent: sanitizeUsagePercent(usagePercent),
@@ -238,6 +282,17 @@ class Store {
     return { ...account };
   }
 
+  // Set working flag only (auto-detection from the account page).
+  // Returns null when unchanged so callers skip sync/render churn.
+  setWorking(id, working) {
+    const account = this.data.accounts.find((a) => a.id === id);
+    if (!account || account.working === Boolean(working)) return null;
+    account.working = Boolean(working);
+    account.updatedAt = new Date().toISOString();
+    this.save();
+    return { ...account };
+  }
+
   // Set/clear only the reset time (quick clock button + auto-detection
   // from the account page). Bumps updatedAt so the change syncs.
   setResetAt(id, resetAt) {
@@ -247,6 +302,47 @@ class Store {
     account.updatedAt = new Date().toISOString();
     this.save();
     return { ...account };
+  }
+
+  // Category rename/delete: rename moves every account in the old
+  // category; delete ungroups its accounts (accounts are kept).
+  renameCategory(oldName, newName) {
+    const from = String(oldName || '').trim();
+    const to = String(newName || '').trim().slice(0, 60);
+    if (!from || !to || from === to) return 0;
+    let changed = 0;
+    for (const a of this.data.accounts) {
+      if ((a.group || '').trim() === from) {
+        a.group = to; a.category = to;
+        a.updatedAt = new Date().toISOString(); changed++;
+      }
+    }
+    const cats = this.data.settings.categories || [];
+    this.data.settings.categories = [...new Set(
+      cats.map((c) => (c === from ? to : c)).concat(to))];
+    this.data.settings.hiddenCategories = (this.data.settings.hiddenCategories || [])
+      .map((c) => (c === from ? to : c));
+    this.data.settings.metaUpdatedAt = new Date().toISOString();
+    this.save();
+    return changed;
+  }
+  deleteCategory(name) {
+    const from = String(name || '').trim();
+    if (!from) return 0;
+    let changed = 0;
+    for (const a of this.data.accounts) {
+      if ((a.group || '').trim() === from) {
+        a.group = ''; a.category = '';
+        a.updatedAt = new Date().toISOString(); changed++;
+      }
+    }
+    this.data.settings.categories = (this.data.settings.categories || [])
+      .filter((c) => c !== from);
+    this.data.settings.hiddenCategories = (this.data.settings.hiddenCategories || [])
+      .filter((c) => c !== from);
+    this.data.settings.metaUpdatedAt = new Date().toISOString();
+    this.save();
+    return changed;
   }
 
   // Record local last-used time for "recently used" sorting. Deliberately
@@ -261,11 +357,23 @@ class Store {
 
   // Accumulate time this account was the active view on THIS device.
   // Local only: never synced, never bumps updatedAt.
-  addUsageTime(id, ms) {
+  addUsageTime(id, ms, endMs) {
     const account = this.data.accounts.find((a) => a.id === id);
     const add = Math.round(Number(ms) || 0);
     if (!account || add <= 0) return;
     account.totalUsageMs = Math.max(0, Number(account.totalUsageMs) || 0) + add;
+    // Today bucket (local day), splitting a session that crosses midnight.
+    const dayKey = (d) => d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+    let cursor = (endMs || Date.now()) - add;
+    const end = endMs || Date.now();
+    while (cursor < end) {
+      const d = new Date(cursor); const next = new Date(d); next.setHours(24,0,0,0);
+      const chunk = Math.min(end, next.getTime()) - cursor;
+      const key = dayKey(d);
+      if (account.usageDay !== key) { account.usageDay = key; account.todayUsageMs = 0; }
+      account.todayUsageMs = Math.max(0, Number(account.todayUsageMs) || 0) + chunk;
+      cursor += chunk;
+    }
     this.save();
   }
 
@@ -329,4 +437,4 @@ class Store {
   }
 }
 
-module.exports = { Store, ACCENT_COLORS, defaultSettings, sanitizeSettings, sanitizeColor, sanitizeIcon, sanitizeUsagePercent, sanitizeResetAt, sanitizeUsageNote };
+module.exports = { Store, ACCENT_COLORS, defaultSettings, sanitizeSettings, sanitizeColor, sanitizeIcon, sanitizeAvatar, sanitizeUsagePercent, sanitizeResetAt, sanitizeUsageNote };

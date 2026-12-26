@@ -6,13 +6,16 @@
 // account stays logged in independently and switching accounts never
 // logs another account out. No passwords are stored by the app.
 
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, nativeTheme, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, nativeTheme, safeStorage, Notification, dialog } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const { Store } = require('./store');
 const { PRESETS } = require('./presets');
 const { checkForUpdate, downloadFile } = require('./update');
 const { FirebaseSync } = require('./firebase');
 const { parseResetFromText } = require('./reset-detect');
+const { detectWorking } = require('./working-detect');
+const { buildBackup, importBackup } = require('./backup');
 
 const TOOLBAR_HEIGHT = 52;
 // Sidebar width is a user setting (220-420); the renderer mirrors it in
@@ -191,6 +194,74 @@ async function scanForResetTime(accountId) {
 // Limit messages appear without a page load (in-page), so also rescan
 // the active account once a minute.
 setInterval(() => { if (activeAccountId) scanForResetTime(activeAccountId); }, 60000);
+
+// Auto Working detection: every few seconds scan every OPEN account
+// page (background ones included) for generating indicators — a Stop
+// button or thinking/streaming text — and set working=true; clear it
+// when generation ends or a limit message shows (2 idle scans in a
+// row, to avoid flicker). A manual Work/Stop toggle overrides auto
+// until the page's generating state actually flips.
+const manualWorkingOverride = new Map(); // id -> { value, autoAtSet }
+const lastAutoWorking = new Map(); // id -> bool
+const idleScanCount = new Map(); // id -> consecutive idle scans
+let workingScanBusy = false;
+async function scanWorkingStates() {
+  if (workingScanBusy || !unlocked || !store) return;
+  workingScanBusy = true;
+  try {
+    for (const [id, entry] of accountViews) {
+      const wc = entry.view.webContents;
+      if (!wc || wc.isDestroyed()) continue;
+      let snap;
+      try {
+        snap = await wc.executeJavaScript(`(() => {
+          const labels = [];
+          document.querySelectorAll('button,[role="button"]').forEach((b) => {
+            const r = b.getBoundingClientRect();
+            if (r.width && r.height) labels.push(
+              b.getAttribute('aria-label') || b.title || b.innerText || '');
+          });
+          return { buttons: labels.slice(0, 80),
+            text: document.body ? document.body.innerText.slice(-6000) : '' };
+        })()`, true);
+      } catch (_) { continue; }
+      const { working: auto } = detectWorking(snap);
+      const prevAuto = lastAutoWorking.get(id);
+      lastAutoWorking.set(id, auto);
+      const override = manualWorkingOverride.get(id);
+      if (override) {
+        if (auto === override.autoAtSet && override.value !== auto) continue;
+        manualWorkingOverride.delete(id); // state flipped: auto resumes
+      }
+      if (auto) {
+        idleScanCount.set(id, 0);
+        if (store.setWorking(id, true)) { autoSync(); sendState(); }
+      } else if (prevAuto || (store.getAccount(id) || {}).working) {
+        const n = (idleScanCount.get(id) || 0) + 1;
+        idleScanCount.set(id, n);
+        if (n >= 2 && store.setWorking(id, false)) { autoSync(); sendState(); }
+      }
+    }
+  } finally { workingScanBusy = false; }
+}
+setInterval(scanWorkingStates, 4000);
+
+// Reset-done notification: once per account+resetAt when the time
+// passes while the account is in the working set.
+const resetNotified = new Set();
+setInterval(() => {
+  if (!unlocked || !store || !Notification.isSupported()) return;
+  for (const a of store.listAccounts()) {
+    if (!a.working || !a.resetAt) continue;
+    const key = a.id + '|' + a.resetAt;
+    if (Date.parse(a.resetAt) <= Date.now() && !resetNotified.has(key)) {
+      resetNotified.add(key);
+      new Notification({ title: 'Limit reset — ' + a.name,
+        body: 'This account is ready to continue.' }).show();
+      sendState();
+    }
+  }
+}, 30000);
 
 function destroyView(accountId) {
   if (activeAccountId === accountId) { flushUsageTime(); activeSince = 0; }
@@ -390,6 +461,9 @@ function registerIpc() {
   ipcMain.handle('accounts:toggleWorking', (_e, id) => {
     requireUnlocked();
     const account = store.toggleWorking(id);
+    manualWorkingOverride.set(id,
+      { value: account.working, autoAtSet: Boolean(lastAutoWorking.get(id)) });
+    idleScanCount.set(id, 0);
     autoSync();
     sendState();
     return account;
@@ -403,6 +477,16 @@ function registerIpc() {
     return account;
   });
 
+  ipcMain.handle('categories:rename', (_e, { from, to }) => {
+    requireUnlocked();
+    const changed = store.renameCategory(from, to);
+    autoSync(); sendState(); return changed;
+  });
+  ipcMain.handle('categories:delete', (_e, name) => {
+    requireUnlocked();
+    const changed = store.deleteCategory(name);
+    autoSync(); sendState(); return changed;
+  });
   ipcMain.handle('app:lock', () => {
     if (store.hasPin()) {
       flushUsageTime(); activeSince = 0;
@@ -424,6 +508,8 @@ function registerIpc() {
   ipcMain.handle('accounts:update', (_e, { id, input }) => {
     requireUnlocked();
     const account = store.updateAccount(id, input);
+    manualWorkingOverride.set(id,
+      { value: account.working, autoAtSet: Boolean(lastAutoWorking.get(id)) });
     autoSync();
     sendState();
     return account;
@@ -517,6 +603,34 @@ function registerIpc() {
     const result = await runFirebaseSync();
     if (!result) throw new Error(firebase.state().lastError || 'Firebase sync failed.');
     return { ok: true, ...result };
+  });
+
+  ipcMain.handle('backup:export', async () => {
+    requireUnlocked();
+    const stamp = new Date().toISOString().slice(0, 10);
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Export account list backup',
+      defaultPath: 'multi-account-manager-backup-' + stamp + '.json',
+      filters: [{ name: 'Backup JSON', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+    const backup = buildBackup(store.listAccounts(), store.listTombstones(), store.getSettings());
+    fs.writeFileSync(result.filePath, JSON.stringify(backup, null, 2), 'utf8');
+    return { ok: true, path: result.filePath, count: backup.accounts.length };
+  });
+  ipcMain.handle('backup:import', async () => {
+    requireUnlocked();
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Import account list backup',
+      filters: [{ name: 'Backup JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (result.canceled || !result.filePaths[0]) return { ok: false, canceled: true };
+    const raw = fs.readFileSync(result.filePaths[0], 'utf8');
+    const summary = importBackup(store, raw);
+    for (const id of summary.removedIds) destroyView(id);
+    autoSync(); sendState();
+    return { ok: true, ...summary };
   });
 
   ipcMain.handle('update:check', async () => {

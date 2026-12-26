@@ -22,7 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const { FIREBASE_CONFIG, isFirebaseConfigured } = require('./firebase-config');
-const { buildSyncPayload, parseSyncPayload, mergeAccounts } = require('./sync');
+const { buildSyncPayload, parseSyncPayload, mergeAccounts, mergeMeta } = require('./sync');
 
 const AUTH_FILE = 'firebase-auth.json';
 const GMAIL_ONLY_MESSAGE = 'Please use a Gmail address.';
@@ -353,7 +353,17 @@ class FirebaseSync {
       }
       const merged = mergeAccounts(store.listAccounts(), store.listTombstones(), remote);
       store.applySyncedAccounts(merged.accounts, merged.tombstones);
-      const payload = buildSyncPayload(merged.accounts, merged.tombstones);
+      const s = store.getSettings();
+      const meta = mergeMeta(
+        { categories: s.categories, hiddenServices: s.hiddenServices,
+          hiddenCategories: s.hiddenCategories, customPresets: s.customPresets,
+          accountOrder: s.accountOrder,
+          updatedAt: s.metaUpdatedAt }, remote.meta);
+      store.updateSettings({ categories: meta.categories,
+        hiddenServices: meta.hiddenServices, hiddenCategories: meta.hiddenCategories,
+        customPresets: meta.customPresets, accountOrder: meta.accountOrder,
+        metaUpdatedAt: meta.updatedAt });
+      const payload = buildSyncPayload(merged.accounts, merged.tombstones, meta);
       const patched = await this.requestJson(this.documentUrl(), {
         method: 'PATCH',
         headers: { ...headers, 'Content-Type': 'application/json' },
