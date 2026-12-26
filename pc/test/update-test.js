@@ -5,7 +5,8 @@
 // and the editable Update URL setting.
 const assert = require('assert');
 const {
-  DEFAULT_UPDATE_URL, parseVersion, compareVersions, pickSetupAsset, evaluateRelease,
+  DEFAULT_UPDATE_URL, LEGACY_UPDATE_URL, migrateUpdateUrl,
+  parseVersion, compareVersions, pickSetupAsset, evaluateRelease,
 } = require('../src/update');
 const { sanitizeSettings } = require('../src/store');
 
@@ -33,7 +34,21 @@ assert.strictEqual(newer.downloadUrl, 'https://example.com/s.exe');
 const same = evaluateRelease({ tag_name: 'v1.0.0', assets }, '1.0.0');
 assert.strictEqual(same.updateAvailable, false);
 
+assert.strictEqual(
+  DEFAULT_UPDATE_URL,
+  'https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager/releases/latest');
 assert.strictEqual(sanitizeSettings({}).updateUrl, DEFAULT_UPDATE_URL);
+// Saved pre-1.0.1 default migrates to the real public repository...
+assert.strictEqual(
+  sanitizeSettings({ updateUrl: LEGACY_UPDATE_URL }).updateUrl, DEFAULT_UPDATE_URL);
+assert.strictEqual(
+  sanitizeSettings({ updateUrl: LEGACY_UPDATE_URL + '/' }).updateUrl, DEFAULT_UPDATE_URL);
+assert.strictEqual(migrateUpdateUrl(LEGACY_UPDATE_URL), DEFAULT_UPDATE_URL);
+assert.strictEqual(migrateUpdateUrl(''), DEFAULT_UPDATE_URL);
+// ...while a genuinely custom URL is preserved.
+assert.strictEqual(
+  migrateUpdateUrl('https://example.com/releases/latest'),
+  'https://example.com/releases/latest');
 assert.strictEqual(
   sanitizeSettings({ updateUrl: ' https://example.com/releases/latest ' }).updateUrl,
   'https://example.com/releases/latest');

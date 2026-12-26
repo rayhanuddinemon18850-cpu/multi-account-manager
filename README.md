@@ -157,15 +157,15 @@ continues and the sidebar shows the sync error.
 
 ## Updates (auto-update check)
 
-Current version: **1.0.0** (PC `pc/package.json`, Android `versionName`
-1.0.0 / `versionCode` 100).
+Current version: **1.0.1** (PC `pc/package.json`, Android `versionName`
+1.0.1 / `versionCode` 101).
 
-**Nothing is public yet.** The app is ready to auto-update, but the
-releases page does not exist / is not public until the owner chooses to
-publish it. Until then, update checks simply fail quietly on startup and
-a manual check says it could not check — that is expected, not a bug.
+The repository and its releases are **public**:
+<https://github.com/rayhanuddinemon18850-cpu/multi-account-manager/releases>.
+Anyone can download and use the app; your accounts, logins and sessions
+stay on your own PC/phone and are never on GitHub.
 
-How it works for end users (once releases are published):
+How it works for end users:
 
 - **PC:** the app checks for a newer version shortly after start/unlock
   (non-blocking) and via the **Check for updates** button in the sidebar.
@@ -190,32 +190,31 @@ Both apps have an editable **Update URL** field in Settings, stored only
 on that device. The default is:
 
 ```
-https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager-releases/releases/latest
+https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager/releases/latest
 ```
 
 If the releases page ever moves, paste the new "latest release" API link
 there — no rebuild needed. Clearing the field resets it to the default.
+(Version 1.0.0 defaulted to a `multi-account-manager-releases` repository
+that was never created, so its update check failed with HTTP 404. From
+1.0.1, a saved copy of that old default is automatically replaced with
+the link above; a custom URL you typed yourself is kept.)
 No account, token, or password is needed: the app only reads the public
 release listing and downloads the public installer files.
 
-### Publishing a release later (maintainer)
+### Publishing a new release (maintainer)
 
-When you are ready for other people to receive updates:
-
-1. Create the repository `multi-account-manager-releases` on GitHub (or
-   make it public if it already exists). Put **only built installer
-   files** there — no source code. The source stays in its private repo.
-2. Bump the version **before building**, in both places, keeping them in
+1. Bump the version **before building**, in both places, keeping them in
    step: `version` in `pc/package.json` (and `pc/package-lock.json`),
    and `versionName` + `versionCode` in `android/app/build.gradle.kts`
    (e.g. 1.0.0/100 → 1.0.1/101 → 1.1.0/110). Android refuses to install
    an APK whose `versionCode` is not higher than the installed one.
-3. Build the Windows Setup EXE and the Android APK (see below).
-4. In the releases repo, create a release with tag `vX.Y.Z` matching the
+2. Build the Windows Setup EXE and the Android APK (see below).
+3. In this repository, create a release with tag `vX.Y.Z` matching the
    bumped version (e.g. `v1.0.1`) and attach both files: the Windows
    installer whose name contains **Setup** and ends in `.exe`, and the
    `.apk`. (The Portable EXE is not used for updating.)
-5. Done: installed apps see the new version on their next start or when
+4. Done: installed apps see the new version on their next start or when
    the user taps **Check for updates**, and offer to download and
    install it over the current version.
 

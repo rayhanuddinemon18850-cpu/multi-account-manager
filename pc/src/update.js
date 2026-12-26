@@ -1,11 +1,10 @@
 'use strict';
 
-// Auto-update check (PC). The app asks a GitHub "latest release" API URL
-// whether a newer version exists and, if so, downloads the Windows Setup
-// EXE asset from that release. Nothing is public yet: until the releases
-// repository exists and is made public by the owner, the check simply
-// fails quietly. The URL is editable in Settings (stored locally), so it
-// can be pointed at the real link later without a rebuild.
+// Auto-update check (PC). The app asks the public GitHub repository's
+// "latest release" API URL whether a newer version exists and, if so,
+// downloads the Windows Setup EXE asset from that release. The URL is
+// editable in Settings (stored locally), so it can be pointed elsewhere
+// without a rebuild.
 // No tokens or secrets are used or stored — this only reads a public
 // release listing and downloads a public asset.
 
@@ -15,7 +14,22 @@ const http = require('http');
 const path = require('path');
 
 const DEFAULT_UPDATE_URL =
+  'https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager/releases/latest';
+
+// Pre-1.0.1 builds defaulted to a releases repository that was never
+// created, so update checks failed with HTTP 404. Installs that still
+// have that old default saved in Settings are migrated to the real
+// public repository; a genuinely custom URL is left untouched.
+const LEGACY_UPDATE_URL =
   'https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager-releases/releases/latest';
+
+function migrateUpdateUrl(url) {
+  const value = String(url || '').trim();
+  if (!value) return DEFAULT_UPDATE_URL;
+  const normalized = value.replace(/\/+$/, '').toLowerCase();
+  if (normalized === LEGACY_UPDATE_URL.toLowerCase()) return DEFAULT_UPDATE_URL;
+  return value;
+}
 
 // "v1.2.3" / "1.2.3" -> [1, 2, 3]; anything else -> null.
 function parseVersion(value) {
@@ -112,7 +126,7 @@ function fetchJson(url, redirectsLeft = 5) {
 }
 
 async function checkForUpdate(updateUrl, currentVersion) {
-  const url = String(updateUrl || '').trim() || DEFAULT_UPDATE_URL;
+  const url = migrateUpdateUrl(updateUrl);
   const release = await fetchJson(url);
   return evaluateRelease(release, currentVersion);
 }
@@ -168,6 +182,8 @@ function downloadFile(url, destPath, onProgress, redirectsLeft = 8) {
 
 module.exports = {
   DEFAULT_UPDATE_URL,
+  LEGACY_UPDATE_URL,
+  migrateUpdateUrl,
   parseVersion,
   compareVersions,
   pickSetupAsset,

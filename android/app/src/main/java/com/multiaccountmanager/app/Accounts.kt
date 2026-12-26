@@ -144,7 +144,23 @@ data class Account(
  * fontSize: base text size in sp (13-18).
  */
 const val DEFAULT_UPDATE_URL =
+    "https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager/releases/latest"
+
+// Pre-1.0.1 builds defaulted to a releases repository that was never
+// created, so update checks failed with HTTP 404. Installs that still
+// have that old default saved are migrated to the real public
+// repository; a genuinely custom URL is left untouched.
+const val LEGACY_UPDATE_URL =
     "https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager-releases/releases/latest"
+
+fun migrateUpdateUrl(url: String): String {
+    val value = url.trim()
+    if (value.isEmpty()) return DEFAULT_UPDATE_URL
+    if (value.trimEnd('/').equals(LEGACY_UPDATE_URL, ignoreCase = true)) {
+        return DEFAULT_UPDATE_URL
+    }
+    return value
+}
 
 data class AppSettings(
     var theme: String = "system",
@@ -153,9 +169,7 @@ data class AppSettings(
     var density: String = "comfortable",
     var fontSize: Int = 15,
     var showEmail: Boolean = true,
-    // Auto-update check link (local only, editable in Settings). The
-    // releases repo is not public yet, so checks fail quietly until the
-    // owner publishes it or pastes a working link here.
+    // Auto-update check link (local only, editable in Settings).
     var updateUrl: String = DEFAULT_UPDATE_URL,
 ) {
     fun sanitized(): AppSettings = AppSettings(
@@ -168,7 +182,7 @@ data class AppSettings(
         updateUrl = updateUrl.trim().take(500).let {
             when {
                 it.isEmpty() -> DEFAULT_UPDATE_URL
-                it.startsWith("https://") || it.startsWith("http://") -> it
+                it.startsWith("https://") || it.startsWith("http://") -> migrateUpdateUrl(it)
                 else -> DEFAULT_UPDATE_URL
             }
         },
