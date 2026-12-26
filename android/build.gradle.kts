@@ -2,5 +2,5 @@
 // how the GeckoView version was verified.
 plugins {
     id("com.android.application") version "9.3.1" apply false
-    // AGP 9 has built-in Kotlin support; no separate Kotlin plugin.
+    id("org.jetbrains.kotlin.android") version "2.4.20" apply false
 }
