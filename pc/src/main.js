@@ -6,10 +6,11 @@
 // account stays logged in independently and switching accounts never
 // logs another account out. No passwords are stored by the app.
 
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog } = require('electron');
 const path = require('path');
 const { Store } = require('./store');
 const { PRESETS } = require('./presets');
+const { syncWithFolder } = require('./sync');
 
 const SIDEBAR_WIDTH = 300;
 const TOOLBAR_HEIGHT = 52;
@@ -60,6 +61,7 @@ function sendState() {
     locked: !unlocked,
     hasPin: store.hasPin(),
     accounts: store.listAccounts(),
+    sync: store.getSyncState(),
     presets: PRESETS,
     activeAccountId,
     active: entry
@@ -158,6 +160,25 @@ function requireUnlocked() {
   if (!unlocked) throw new Error('App is locked.');
 }
 
+// Drive-folder sync: account list only (see sync.js). Never throws into
+// add/edit/delete — a missing/unmounted Drive folder records an error in
+// the sidebar instead of blocking local work.
+function autoSync() {
+  const { folder } = store.getSyncState();
+  if (!folder) return null;
+  try {
+    const result = syncWithFolder(store, folder);
+    for (const id of result.removedIds) destroyView(id);
+    if (activeAccountId && !store.getAccount(activeAccountId)) activeAccountId = null;
+    store.setSyncResult({ lastSyncAt: result.syncedAt, lastSyncError: '' });
+    layoutActiveView();
+    return result;
+  } catch (err) {
+    store.setSyncResult({ lastSyncError: String(err.message || err) });
+    return null;
+  }
+}
+
 function registerIpc() {
   ipcMain.handle('state:get', () => {
     sendState();
@@ -167,6 +188,7 @@ function registerIpc() {
   ipcMain.handle('pin:unlock', (_e, pin) => {
     if (!store.hasPin() || store.verifyPin(pin)) {
       unlocked = true;
+      autoSync();
       layoutActiveView();
       sendState();
       return { ok: true };
@@ -211,6 +233,7 @@ function registerIpc() {
   ipcMain.handle('accounts:add', (_e, input) => {
     requireUnlocked();
     const account = store.addAccount(input);
+    autoSync();
     sendState();
     return account;
   });
@@ -218,6 +241,7 @@ function registerIpc() {
   ipcMain.handle('accounts:update', (_e, { id, input }) => {
     requireUnlocked();
     const account = store.updateAccount(id, input);
+    autoSync();
     sendState();
     return account;
   });
@@ -230,6 +254,7 @@ function registerIpc() {
     const ses = session.fromPartition(partitionFor(id));
     await ses.clearStorageData();
     await ses.clearCache();
+    autoSync();
     layoutActiveView();
     sendState();
     return { ok: true };
@@ -260,6 +285,46 @@ function registerIpc() {
     ensureView(account);
     activeAccountId = id;
     layoutActiveView();
+    sendState();
+    return { ok: true };
+  });
+
+  // Pick the Google Drive synced folder (separate folder for this app).
+  // No OAuth/client secret: Drive for Desktop does the actual syncing.
+  ipcMain.handle('sync:chooseFolder', async () => {
+    requireUnlocked();
+    dialogOpen = true;
+    layoutActiveView();
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose Google Drive sync folder for Multi Account Manager',
+        properties: ['openDirectory', 'createDirectory'],
+      });
+      if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
+      store.setSyncFolder(result.filePaths[0]);
+      const synced = autoSync();
+      sendState();
+      return { ok: Boolean(synced), folder: result.filePaths[0], sync: store.getSyncState() };
+    } finally {
+      dialogOpen = false;
+      layoutActiveView();
+    }
+  });
+
+  ipcMain.handle('sync:now', () => {
+    requireUnlocked();
+    const { folder } = store.getSyncState();
+    if (!folder) throw new Error('Choose a Google Drive sync folder first.');
+    const result = autoSync();
+    sendState();
+    if (!result) throw new Error(store.getSyncState().lastSyncError || 'Sync failed.');
+    return { ok: true, ...result, sync: store.getSyncState() };
+  });
+
+  ipcMain.handle('sync:clearFolder', () => {
+    requireUnlocked();
+    store.setSyncFolder('');
+    store.setSyncResult({ lastSyncError: '' });
     sendState();
     return { ok: true };
   });
@@ -323,6 +388,7 @@ app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   unlocked = !store.hasPin();
   registerIpc();
+  if (unlocked) autoSync();
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

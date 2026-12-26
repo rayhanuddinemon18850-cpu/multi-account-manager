@@ -2,7 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 
-let state = { locked: true, hasPin: false, accounts: [], presets: [], activeAccountId: null, active: null };
+let state = { locked: true, hasPin: false, accounts: [], presets: [], activeAccountId: null, active: null, sync: { folder: '', lastSyncAt: '', lastSyncError: '' } };
 let editingId = null;
 
 function presetById(id) {
@@ -114,6 +114,19 @@ function render() {
     item.addEventListener('click', () => window.api.activateAccount(account.id));
     list.appendChild(item);
   }
+
+  // Drive-folder sync status.
+  const sync = state.sync || { folder: '', lastSyncAt: '', lastSyncError: '' };
+  const syncStatus = $('syncStatus');
+  syncStatus.classList.toggle('error', Boolean(sync.lastSyncError));
+  syncStatus.textContent = sync.lastSyncError
+    ? 'Sync error: ' + sync.lastSyncError
+    : sync.folder
+      ? sync.folder + (sync.lastSyncAt ? ' · last synced ' + new Date(sync.lastSyncAt).toLocaleString() : '')
+      : 'No sync folder chosen. Account list only — passwords/sessions never sync.';
+  $('syncFolderBtn').textContent = sync.folder ? 'Change folder' : 'Choose Drive folder';
+  $('syncNowBtn').classList.toggle('hidden', !sync.folder);
+  $('syncClearBtn').classList.toggle('hidden', !sync.folder);
 
   // Toolbar.
   const active = state.active;
@@ -248,6 +261,16 @@ $('lockBtn').addEventListener('click', () => window.api.lock());
 
 // ---- toolbar + sidebar ----
 $('addBtn').addEventListener('click', () => openAccountDialog(null));
+$('syncFolderBtn').addEventListener('click', async () => {
+  await window.api.setDialogOpen(true); // hide native account view behind picker
+  try { await window.api.chooseSyncFolder(); }
+  finally { await window.api.setDialogOpen(false); }
+});
+$('syncNowBtn').addEventListener('click', async () => {
+  $('syncStatus').textContent = 'Syncing...';
+  try { await window.api.syncNow(); } catch (_) { /* error shown via state */ }
+});
+$('syncClearBtn').addEventListener('click', () => window.api.clearSyncFolder());
 $('search').addEventListener('input', render);
 $('serviceFilter').addEventListener('change', render);
 $('backBtn').addEventListener('click', () => window.api.back());
