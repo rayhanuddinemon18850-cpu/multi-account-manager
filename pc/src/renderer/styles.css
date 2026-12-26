@@ -146,12 +146,25 @@ input:focus, select:focus { border-color: var(--accent); }
 
 .group-header { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 14px 6px 4px; }
 
-.sync-box { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
-.sync-title { font-size: 12px; font-weight: 700; color: var(--text); }
-.sync-status { font-size: 11px; color: var(--muted); line-height: 1.45; word-break: break-all; }
+/* minimal footer: one sync line + one icon row */
+.sidebar-footer { gap: 6px; }
+.add-btn { padding: 8px 14px; border-radius: 999px; }
+.sync-line { display: flex; align-items: center; gap: 6px; padding: 2px 4px 0; min-height: 22px; }
+.sync-cloud { color: var(--accent); font-size: 14px; flex: none; }
+.sync-status { flex: 1; min-width: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sync-status.error { color: #fca5a5; }
-.sync-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.sync-actions button { padding: 6px 9px; font-size: 12px; }
+.text-link { background: none; border: none; padding: 2px 3px; font-size: 11px; color: var(--accent-2); flex: none; }
+.text-link:hover { text-decoration: underline; filter: none; }
+.sync-verify { display: flex; gap: 10px; padding: 0 4px; }
+.sync-verify:empty, .sync-verify:not(:has(button:not(.hidden))) { display: none; }
+.footer-icons { display: flex; border-top: 1px solid var(--border); padding-top: 6px; }
+.footer-icons button {
+  flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: none; border: none; padding: 5px 0 3px;
+  font-size: 10px; color: var(--muted); border-radius: 8px;
+}
+.footer-icons button span { font-size: 16px; line-height: 1; }
+.footer-icons button:hover { color: var(--text); background: var(--panel-2); filter: none; }
 
 /* ---------- customization: theme / accent / density / font size ---------- */
 :root { --font-size: 14px; --row-pad: 10px; --dot-size: 34px; }
