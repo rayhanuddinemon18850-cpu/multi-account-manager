@@ -9,8 +9,54 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
+const ACCENT_COLORS = ['#7c5cff', '#2563eb', '#0ea5a4', '#16a34a', '#d97706', '#dc2626', '#db2777', '#64748b'];
+
+function defaultSettings() {
+  return {
+    theme: 'system', // 'system' | 'dark' | 'light'
+    accent: ACCENT_COLORS[0],
+    sort: 'pinned', // 'pinned' | 'name' | 'recent'
+    density: 'comfortable', // 'comfortable' | 'compact'
+    fontSize: 14, // px, 12-18
+    sidebarWidth: 300, // px, 220-420
+    showEmail: true,
+    collapsedGroups: [],
+  };
+}
+
+// Validate/clamp a (partial) settings object; unknown keys are dropped.
+function sanitizeSettings(input, base) {
+  const out = { ...defaultSettings(), ...(base || {}) };
+  const src = input || {};
+  if (['system', 'dark', 'light'].includes(src.theme)) out.theme = src.theme;
+  if (/^#[0-9a-fA-F]{6}$/.test(String(src.accent || ''))) out.accent = String(src.accent).toLowerCase();
+  if (['pinned', 'name', 'recent'].includes(src.sort)) out.sort = src.sort;
+  if (['comfortable', 'compact'].includes(src.density)) out.density = src.density;
+  if (Number.isFinite(Number(src.fontSize))) {
+    out.fontSize = Math.min(18, Math.max(12, Math.round(Number(src.fontSize))));
+  }
+  if (Number.isFinite(Number(src.sidebarWidth))) {
+    out.sidebarWidth = Math.min(420, Math.max(220, Math.round(Number(src.sidebarWidth))));
+  }
+  if (typeof src.showEmail === 'boolean') out.showEmail = src.showEmail;
+  if (Array.isArray(src.collapsedGroups)) {
+    out.collapsedGroups = [...new Set(src.collapsedGroups.map((g) => String(g)))];
+  }
+  return out;
+}
+
+// Account display customization. color: '' = service preset color.
+// icon: '' = initials from name, else 1-2 custom letters.
+function sanitizeColor(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(v) ? v : '';
+}
+function sanitizeIcon(value) {
+  return String(value || '').trim().slice(0, 2).toUpperCase();
+}
+
 function emptyData() {
-  return { version: 1, accounts: [], pin: null, tombstones: [], sync: { folder: '', lastSyncAt: '', lastSyncError: '' } };
+  return { version: 1, accounts: [], pin: null, tombstones: [], sync: { folder: '', lastSyncAt: '', lastSyncError: '' }, settings: defaultSettings() };
 }
 
 class Store {
@@ -32,6 +78,10 @@ class Store {
             ...a,
             group: a.group || a.category || '',
             category: a.category || a.group || '',
+            color: sanitizeColor(a.color),
+            icon: sanitizeIcon(a.icon),
+            pinned: Boolean(a.pinned),
+            lastUsedAt: a.lastUsedAt || '',
             updatedAt: a.updatedAt || a.createdAt || new Date(0).toISOString(),
           })),
           pin: parsed.pin || null,
@@ -41,6 +91,7 @@ class Store {
             lastSyncAt: (parsed.sync && parsed.sync.lastSyncAt) || '',
             lastSyncError: (parsed.sync && parsed.sync.lastSyncError) || '',
           },
+          settings: sanitizeSettings(parsed.settings),
         };
         return;
       }
@@ -69,7 +120,7 @@ class Store {
     return found ? { ...found } : null;
   }
 
-  addAccount({ name, service, emailLabel, startUrl, group }) {
+  addAccount({ name, service, emailLabel, startUrl, group, color, icon, pinned }) {
     const now = new Date().toISOString();
     const account = {
       id: crypto.randomUUID(),
@@ -79,6 +130,10 @@ class Store {
       startUrl: String(startUrl || '').trim(),
       group: String(group || '').trim(),
       category: String(group || '').trim(),
+      color: sanitizeColor(color),
+      icon: sanitizeIcon(icon),
+      pinned: Boolean(pinned),
+      lastUsedAt: '',
       createdAt: now,
       updatedAt: now,
     };
@@ -89,7 +144,7 @@ class Store {
     return { ...account };
   }
 
-  updateAccount(id, { name, service, emailLabel, startUrl, group }) {
+  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, pinned }) {
     const account = this.data.accounts.find((a) => a.id === id);
     if (!account) throw new Error('Account not found.');
     const next = {
@@ -99,6 +154,9 @@ class Store {
       startUrl: String(startUrl || '').trim(),
       group: String(group || '').trim(),
       category: String(group || '').trim(),
+      color: sanitizeColor(color),
+      icon: sanitizeIcon(icon),
+      pinned: Boolean(pinned),
       updatedAt: new Date().toISOString(),
     };
     if (!next.name) throw new Error('Account name is required.');
@@ -106,6 +164,37 @@ class Store {
     Object.assign(account, next);
     this.save();
     return { ...account };
+  }
+
+  // Pin/favorite toggle. Bumps updatedAt so the change syncs.
+  togglePin(id) {
+    const account = this.data.accounts.find((a) => a.id === id);
+    if (!account) throw new Error('Account not found.');
+    account.pinned = !account.pinned;
+    account.updatedAt = new Date().toISOString();
+    this.save();
+    return { ...account };
+  }
+
+  // Record local last-used time for "recently used" sorting. Deliberately
+  // does NOT bump updatedAt and is NOT synced, so merely opening an
+  // account never overwrites a newer edit from the other device.
+  touchAccount(id) {
+    const account = this.data.accounts.find((a) => a.id === id);
+    if (!account) return;
+    account.lastUsedAt = new Date().toISOString();
+    this.save();
+  }
+
+  // ---- appearance / list settings (local to this device, never synced) ----
+  getSettings() {
+    return sanitizeSettings(this.data.settings);
+  }
+
+  updateSettings(partial) {
+    this.data.settings = sanitizeSettings(partial, this.getSettings());
+    this.save();
+    return this.getSettings();
   }
 
   deleteAccount(id) {
@@ -176,4 +265,4 @@ class Store {
   }
 }
 
-module.exports = { Store };
+module.exports = { Store, ACCENT_COLORS, defaultSettings, sanitizeSettings, sanitizeColor, sanitizeIcon };
