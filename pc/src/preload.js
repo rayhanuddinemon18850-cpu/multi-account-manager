@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteAccount: (id) => ipcRenderer.invoke('accounts:delete', id),
   togglePin: (id) => ipcRenderer.invoke('accounts:togglePin', id),
   toggleWorking: (id) => ipcRenderer.invoke('accounts:toggleWorking', id),
+  setResetAt: (id, resetAt) => ipcRenderer.invoke('accounts:setResetAt', { id, resetAt }),
   updateSettings: (partial) => ipcRenderer.invoke('settings:update', partial),
   activateAccount: (id) => ipcRenderer.invoke('accounts:activate', id),
   clearSession: (id) => ipcRenderer.invoke('accounts:clearSession', id),

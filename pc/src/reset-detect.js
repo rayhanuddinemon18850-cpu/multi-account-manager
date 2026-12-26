@@ -1,0 +1,57 @@
+'use strict';
+
+// Detect a usage-limit reset time in account-page text (e.g. Claude's
+// "Your limit will reset at 11:30 PM" / "resets in 2 hours 15 minutes").
+// Pure text parsing, no Electron, so it is unit-testable in plain Node.
+// Returns an ISO string, or '' when nothing confident is found.
+// Only text near limit/reset wording is considered, so random clock
+// times elsewhere on the page do not set a bogus reset.
+
+const LIMIT_WORDS = /(limit|reset|usage|quota|try again|available again|come back)/i;
+
+function atClockTime(now, hour, minute, ampm) {
+  let h = hour;
+  if (ampm) {
+    const pm = /^p/i.test(ampm);
+    if (pm && h < 12) h += 12;
+    if (!pm && h === 12) h = 0;
+  }
+  if (h > 23 || minute > 59) return '';
+  const d = new Date(now.getTime());
+  d.setHours(h, minute, 0, 0);
+  // A reset message always points at the future: a clock time that has
+  // already passed today means tomorrow (e.g. seen at 11 PM, reset 1 AM).
+  if (d.getTime() <= now.getTime()) d.setDate(d.getDate() + 1);
+  return d.toISOString();
+}
+
+function parseResetFromText(text, nowInput) {
+  const now = nowInput ? new Date(nowInput) : new Date();
+  if (Number.isNaN(now.getTime())) return '';
+  const body = String(text || '').replace(/\s+/g, ' ');
+  if (!body || !LIMIT_WORDS.test(body)) return '';
+
+  // Duration form: "resets in 2 hours 15 minutes", "try again in 45 minutes",
+  // "limit resets in 5 hours", "available again in 1 hour".
+  const dur = body.match(
+    /(?:reset|try again|available again|come back|limit)[^.!?]{0,60}?\bin\s+(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d+)\s*(?:minutes?|mins?|m)\b)?/i);
+  if (dur && (dur[1] || dur[2])) {
+    const ms = (Number(dur[1] || 0) * 60 + Number(dur[2] || 0)) * 60000;
+    if (ms > 0 && ms <= 8 * 24 * 3600000) return new Date(now.getTime() + ms).toISOString();
+  }
+
+  // Clock form near limit wording: "Your limit will reset at 11:30 PM",
+  // "resets at 8:00 PM", "try again at 1:15 AM", "available again at 23:30".
+  const clock = body.match(
+    /(?:reset|try again|available again|come back|limit)[^.!?]{0,80}?\bat\s+(\d{1,2}):(\d{2})\s*(am|pm)?\b/i);
+  if (clock) return atClockTime(now, Number(clock[1]), Number(clock[2]), clock[3]);
+
+  // "reset time: 11:30 PM" / "resets 11:30 PM"
+  const bare = body.match(
+    /(?:reset(?:s|ting)?(?:\s+time)?)\s*(?:is\s*)?:?\s*(\d{1,2}):(\d{2})\s*(am|pm)\b/i);
+  if (bare) return atClockTime(now, Number(bare[1]), Number(bare[2]), bare[3]);
+
+  return '';
+}
+
+module.exports = { parseResetFromText };
