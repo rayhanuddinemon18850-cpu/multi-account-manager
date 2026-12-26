@@ -1,6 +1,8 @@
 package com.multiaccountmanager.app
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -9,7 +11,10 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
@@ -30,6 +35,9 @@ import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * Multi Account Manager (Android) — a multi-login browser.
@@ -45,7 +53,8 @@ import org.mozilla.geckoview.GeckoView
  * page inside that account's session.
  *
  * Customization (theme/accent/sort/density/font size/show email) is stored
- * locally only; account color/icon/pinned sync with the account list.
+ * locally only; account color/icon/pinned/working and the manual usage tracker
+ * (usagePercent/resetAt/usageNote) sync with the account list.
  */
 class MainActivity : Activity() {
 
@@ -80,10 +89,24 @@ class MainActivity : Activity() {
     private var muted = Color.parseColor("#93A4C4")
     private var accent = Color.parseColor("#7C5CFF")
 
-    // One list row: either a group header or an account.
+    // One list row: either a group header or an account. kind is
+    // "ready" (working + reset arrived), "waiting" (working, reset
+    // still ahead) or "" (normal pinned/group section).
     private sealed class Row {
-        data class Header(val title: String, val count: Int) : Row()
-        data class Item(val account: Account) : Row()
+        data class Header(val title: String, val count: Int, val kind: String = "") : Row()
+        data class Item(val account: Account, val kind: String = "") : Row()
+    }
+
+    // Moves accounts into Ready to continue when their reset time
+    // arrives while the list is on screen.
+    private val readyHandler = Handler(Looper.getMainLooper())
+    private val readyRefresh = object : Runnable {
+        override fun run() {
+            if (::listScreen.isInitialized && listScreen.visibility == View.VISIBLE) {
+                refreshList()
+            }
+            readyHandler.postDelayed(this, 60_000)
+        }
     }
     private var rows: List<Row> = emptyList()
 
@@ -98,6 +121,7 @@ class MainActivity : Activity() {
         buildScreens()
         setContentView(rootLayout)
         refreshList()
+        readyHandler.postDelayed(readyRefresh, 60_000)
         runSync(showResult = false) // pull latest account list on start
     }
 
@@ -188,7 +212,7 @@ class MainActivity : Activity() {
         })
         layout.addView(titleRow)
         layout.addView(TextView(this).apply {
-            text = "Each account keeps its own logged-in session. Tap an account to open it; long-press for pin / edit / log out / delete."
+            text = "Each account keeps its own logged-in session. Tap an account to open it; tap Work to mark accounts you are using now; long-press for pin / edit / log out / delete."
             textSize = (settings.fontSize - 2).toFloat()
             setTextColor(muted)
             setPadding(0, dp(4), 0, dp(14))
@@ -264,13 +288,67 @@ class MainActivity : Activity() {
         val query = searchInput.text.toString().trim().lowercase()
         if (query.isEmpty()) return accounts
         return accounts.filter {
-            listOf(it.name, it.emailLabel, it.group, Presets.byId(it.service).name)
+            listOf(it.name, it.emailLabel, it.group, it.usageNote,
+                if (it.working) "working" else "", Presets.byId(it.service).name)
                 .joinToString(" ").lowercase().contains(query)
         }
     }
 
+    // ------------------------------------------------------- usage tracker
+
+    private fun usageColor(percent: Int): Int = when {
+        percent >= 90 -> Color.parseColor("#DC2626") // red
+        percent >= 70 -> Color.parseColor("#D97706") // orange
+        else -> Color.parseColor("#16A34A") // green
+    }
+
+    /**
+     * Working set: accounts in use now. Only working accounts enter
+     * Ready to continue (reset time arrived -> tap to open/continue);
+     * working accounts still waiting sit in the Working section with
+     * the countdown. Non-working accounts stay in their pinned/group
+     * sections, dimmed while a working set exists.
+     */
+    private fun isReady(account: Account): Boolean =
+        account.working && account.resetAt > 0 &&
+            account.resetAt <= System.currentTimeMillis()
+
+    private fun isWaiting(account: Account): Boolean =
+        account.working && !isReady(account)
+
+    private fun resetCountdown(resetAt: Long): String {
+        if (resetAt <= 0) return ""
+        val diff = resetAt - System.currentTimeMillis()
+        if (diff <= 0) return "reset passed"
+        val minutes = diff / 60000
+        val days = minutes / 1440
+        val hours = (minutes % 1440) / 60
+        val mins = minutes % 60
+        return when {
+            days > 0 -> "resets in ${days}d ${hours}h"
+            hours > 0 -> "resets in ${hours}h ${mins}m"
+            else -> "resets in ${maxOf(1L, mins)}m"
+        }
+    }
+
     private fun compareAccounts(a: Account, b: Account): Int =
-        if (settings.sort == "recent") {
+        if (settings.sort == "reset") {
+            val aHas = a.resetAt > 0
+            val bHas = b.resetAt > 0
+            when {
+                aHas && bHas && a.resetAt != b.resetAt -> a.resetAt.compareTo(b.resetAt)
+                aHas != bHas -> if (aHas) -1 else 1 // no reset time goes last
+                else -> a.name.lowercase().compareTo(b.name.lowercase())
+            }
+        } else if (settings.sort == "usage") {
+            val aPct = a.usagePercent
+            val bPct = b.usagePercent
+            when {
+                aPct != null && bPct != null && aPct != bPct -> aPct.compareTo(bPct)
+                (aPct != null) != (bPct != null) -> if (aPct != null) -1 else 1
+                else -> a.name.lowercase().compareTo(b.name.lowercase())
+            }
+        } else if (settings.sort == "recent") {
             val byRecent = b.lastUsedAt.compareTo(a.lastUsedAt)
             if (byRecent != 0) byRecent
             else {
@@ -281,16 +359,41 @@ class MainActivity : Activity() {
             a.name.lowercase().compareTo(b.name.lowercase())
         }
 
-    /** Pinned section first, then one section per group (ungrouped last). */
+    /**
+     * Ready to continue first (working + reset arrived), then Working
+     * (working, waiting for reset, soonest reset first), then pinned,
+     * then one section per group (ungrouped last). Working accounts
+     * leave their normal section; non-working never enter Ready.
+     */
     private fun buildRows(visible: List<Account>): List<Row> {
         val result = mutableListOf<Row>()
-        val pinned = visible.filter { it.pinned }
+        val ready = visible.filter { isReady(it) }
+            .sortedWith(compareBy<Account> { it.resetAt }.thenBy { it.name.lowercase() })
+        if (ready.isNotEmpty()) {
+            result.add(Row.Header("▶ Ready to continue", ready.size, kind = "ready"))
+            ready.forEach { result.add(Row.Item(it, kind = "ready")) }
+        }
+        val waiting = visible.filter { isWaiting(it) }.sortedWith { a, b ->
+            val aHas = a.resetAt > 0
+            val bHas = b.resetAt > 0
+            when {
+                aHas && bHas && a.resetAt != b.resetAt -> a.resetAt.compareTo(b.resetAt)
+                aHas != bHas -> if (aHas) -1 else 1 // no reset time goes last
+                else -> a.name.lowercase().compareTo(b.name.lowercase())
+            }
+        }
+        if (waiting.isNotEmpty()) {
+            result.add(Row.Header("⏳ Working — waiting for reset", waiting.size, kind = "waiting"))
+            waiting.forEach { result.add(Row.Item(it, kind = "waiting")) }
+        }
+        val pinned = visible.filter { it.pinned && !it.working }
             .sortedWith { a, b -> compareAccounts(a, b) }
         if (pinned.isNotEmpty()) {
             result.add(Row.Header("★ Pinned", pinned.size))
             pinned.forEach { result.add(Row.Item(it)) }
         }
-        val byGroup = visible.filter { !it.pinned }.groupBy { it.group.trim() }
+        val byGroup = visible.filter { !it.pinned && !it.working }
+            .groupBy { it.group.trim() }
         val groupNames = byGroup.keys.sortedWith(
             compareBy<String> { it.isEmpty() }.thenBy { it.lowercase() }
         )
@@ -329,10 +432,14 @@ class MainActivity : Activity() {
                         text = "${row.title}  (${row.count})"
                         textSize = (settings.fontSize - 3).toFloat()
                         setTypeface(typeface, Typeface.BOLD)
-                        setTextColor(muted)
+                        setTextColor(when (row.kind) {
+                            "ready" -> Color.parseColor("#16A34A")
+                            "waiting" -> Color.parseColor("#D97706")
+                            else -> muted
+                        })
                         setPadding(dp(4), dp(if (compact) 8 else 14), dp(4), dp(4))
                     }
-                    is Row.Item -> accountRow(row.account, compact)
+                    is Row.Item -> accountRow(row.account, compact, row.kind)
                 }
             }
         }
@@ -341,12 +448,24 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun accountRow(account: Account, compact: Boolean): View {
+    private fun accountRow(account: Account, compact: Boolean, kind: String = ""): View {
+        val ready = kind == "ready"
+        val waiting = kind == "waiting"
+        val dimmed = !account.working && accounts.any { it.working }
         val preset = Presets.byId(account.service)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(panel, border)
+            background = rounded(
+                panel,
+                when {
+                    ready -> Color.parseColor("#16A34A")
+                    waiting -> Color.parseColor("#D97706")
+                    else -> border
+                },
+                radiusDp = 14
+            )
+            if (dimmed) alpha = 0.55f
             val pad = if (compact) 8 else 14
             setPadding(dp(pad), dp(if (compact) 7 else 12), dp(pad), dp(if (compact) 7 else 12))
         }
@@ -370,43 +489,147 @@ class MainActivity : Activity() {
         val meta = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        meta.addView(TextView(this).apply {
+        // Name row: name left, Ready badge + percent right (mockup style).
+        val nameRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        nameRow.addView(TextView(this).apply {
             text = if (account.pinned) "★ ${account.name}" else account.name
             textSize = (settings.fontSize + 1).toFloat()
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(textColor)
-        })
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (ready) {
+            nameRow.addView(TextView(this).apply {
+                text = "Ready"
+                textSize = (settings.fontSize - 4).toFloat()
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999).toFloat()
+                    setColor(Color.parseColor("#16A34A"))
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(7) })
+        }
+        if (waiting) {
+            nameRow.addView(TextView(this).apply {
+                text = "Working"
+                textSize = (settings.fontSize - 4).toFloat()
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(999).toFloat()
+                    setColor(Color.parseColor("#D97706"))
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(7) })
+        }
+        val percent = account.usagePercent
+        if (percent != null) {
+            nameRow.addView(TextView(this).apply {
+                text = "$percent%"
+                textSize = (settings.fontSize + 1).toFloat()
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(usageColor(percent))
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { leftMargin = dp(7) })
+        }
+        meta.addView(nameRow)
+        // Sub line: group, service/email, reset countdown, note.
         meta.addView(TextView(this).apply {
             text = listOf(
                 account.group,
                 if (settings.showEmail && account.emailLabel.isNotEmpty()) {
                     "${preset.name} - ${account.emailLabel}"
-                } else preset.name
+                } else preset.name,
+                resetCountdown(account.resetAt),
+                account.usageNote
             ).filter { it.isNotEmpty() }.joinToString(" · ")
             textSize = (settings.fontSize - 2).toFloat()
             setTextColor(muted)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
+        // Segmented usage bar: 20 ticks, filled ticks = percent (5% each).
+        if (percent != null) {
+            val filled = Math.round(20 * percent / 100f)
+            val barColor = usageColor(percent)
+            val segments = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(if (compact) 5 else 7), 0, 0)
+            }
+            for (i in 0 until 20) {
+                segments.addView(View(this).apply {
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(3).toFloat()
+                        setColor(if (i < filled) barColor else border)
+                    }
+                    if (i >= filled) alpha = 0.55f
+                }, LinearLayout.LayoutParams(0, dp(if (compact) 6 else 8), 1f).apply {
+                    if (i < 19) rightMargin = dp(3)
+                })
+            }
+            meta.addView(segments)
+        }
         row.addView(meta, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // Quick Working toggle, always visible on the card.
+        row.addView(Button(this).apply {
+            text = if (account.working) "● Working" else "○ Work"
+            textSize = (settings.fontSize - 3).toFloat()
+            setTextColor(if (account.working) Color.WHITE else muted)
+            background = rounded(
+                if (account.working) Color.parseColor("#D97706") else panel,
+                if (account.working) Color.parseColor("#D97706") else border,
+                radiusDp = 999
+            )
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            minWidth = 0
+            minimumWidth = 0
+            setOnClickListener { toggleWorking(account) }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(8) })
         return row
+    }
+
+    private fun toggleWorking(account: Account) {
+        account.working = !account.working
+        account.updatedAt = System.currentTimeMillis()
+        store.save(accounts)
+        refreshList()
+        runSync(showResult = false)
     }
 
     private fun showAccountMenu(account: Account) {
         val pinLabel = if (account.pinned) "Unpin" else "Pin to top"
+        val workLabel = if (account.working) "Remove from working set" else "Add to working set"
         AlertDialog.Builder(this)
             .setTitle(account.name)
-            .setItems(arrayOf("Open", pinLabel, "Edit", "Clear session / log out", "Delete")) { _, which ->
+            .setItems(arrayOf("Open", workLabel, pinLabel, "Edit", "Clear session / log out", "Delete")) { _, which ->
                 when (which) {
                     0 -> openAccount(account)
-                    1 -> {
+                    1 -> toggleWorking(account)
+                    2 -> {
                         account.pinned = !account.pinned
                         account.updatedAt = System.currentTimeMillis()
                         store.save(accounts)
                         refreshList()
                         runSync(showResult = false)
                     }
-                    2 -> showAccountDialog(account)
-                    3 -> confirmClearSession(account)
-                    4 -> confirmDelete(account)
+                    3 -> showAccountDialog(account)
+                    4 -> confirmClearSession(account)
+                    5 -> confirmDelete(account)
                 }
             }
             .show()
@@ -454,8 +677,8 @@ class MainActivity : Activity() {
         )
         val sortSpinner = labeledSpinner(
             container, "Sort accounts",
-            listOf("Pinned first, then name", "Name (A-Z)", "Recently used"),
-            listOf("pinned", "name", "recent").indexOf(settings.sort)
+            listOf("Pinned first, then name", "Name (A-Z)", "Recently used", "Reset soonest", "Usage lowest"),
+            listOf("pinned", "name", "recent", "reset", "usage").indexOf(settings.sort)
         )
         val densitySpinner = labeledSpinner(
             container, "List density",
@@ -479,7 +702,7 @@ class MainActivity : Activity() {
         }
         container.addView(showEmailBox)
         container.addView(TextView(this).apply {
-            text = "Settings stay on this phone. Account color, icon letters and pin sync with the account list."
+            text = "Settings stay on this phone. Account color, icon letters, pin, working set and usage tracker sync with the account list."
             setTextColor(muted)
             textSize = 12f
             setPadding(0, dp(10), 0, 0)
@@ -494,7 +717,7 @@ class MainActivity : Activity() {
                     AppSettings(
                         theme = listOf("system", "dark", "light")[themeSpinner.selectedItemPosition],
                         accent = ACCENT_COLORS[accentSpinner.selectedItemPosition].second,
-                        sort = listOf("pinned", "name", "recent")[sortSpinner.selectedItemPosition],
+                        sort = listOf("pinned", "name", "recent", "reset", "usage")[sortSpinner.selectedItemPosition],
                         density = listOf("comfortable", "compact")[densitySpinner.selectedItemPosition],
                         fontSize = listOf(13, 15, 17, 18)[fontSpinner.selectedItemPosition],
                         showEmail = showEmailBox.isChecked,
@@ -543,6 +766,47 @@ class MainActivity : Activity() {
             text = "Pin to top (favorite)"
             isChecked = existing?.pinned == true
         }
+        val workingBox = CheckBox(this).apply {
+            text = "Working now (in my working set)"
+            isChecked = existing?.working == true
+        }
+        val usagePercentInput = EditText(this).apply {
+            hint = "Usage % (optional, 0-100 - blank = not tracked)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(existing?.usagePercent?.toString() ?: "")
+        }
+        var resetAtMillis = existing?.resetAt ?: 0L
+        val resetFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val resetButton = Button(this).apply {
+            text = if (resetAtMillis > 0) {
+                "Usage resets: " + resetFormat.format(java.util.Date(resetAtMillis))
+            } else "Set usage reset date/time (optional)"
+            setOnClickListener {
+                val cal = Calendar.getInstance().apply {
+                    if (resetAtMillis > 0) timeInMillis = resetAtMillis
+                }
+                DatePickerDialog(this@MainActivity, { _, year, month, day ->
+                    TimePickerDialog(this@MainActivity, { _, hour, minute ->
+                        cal.set(year, month, day, hour, minute, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        resetAtMillis = cal.timeInMillis
+                        text = "Usage resets: " + resetFormat.format(java.util.Date(resetAtMillis))
+                    }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).show()
+                }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
+                    cal.get(Calendar.DAY_OF_MONTH)).show()
+            }
+        }
+        val resetClearButton = Button(this).apply {
+            text = "Clear reset time"
+            setOnClickListener {
+                resetAtMillis = 0L
+                resetButton.text = "Set usage reset date/time (optional)"
+            }
+        }
+        val usageNoteInput = EditText(this).apply {
+            hint = "Usage note / status (optional)"
+            setText(existing?.usageNote ?: "")
+        }
         val urlInput = EditText(this).apply {
             hint = "Start URL, https://..."
             setText(existing?.startUrl ?: Presets.byId("Muse").url)
@@ -567,6 +831,11 @@ class MainActivity : Activity() {
         container.addView(groupInput, 3)
         container.addView(iconInput)
         container.addView(pinnedBox)
+        container.addView(workingBox)
+        container.addView(usagePercentInput)
+        container.addView(resetButton)
+        container.addView(resetClearButton)
+        container.addView(usageNoteInput)
         container.addView(urlInput)
 
         AlertDialog.Builder(this)
@@ -579,6 +848,8 @@ class MainActivity : Activity() {
                 val service = Presets.all[serviceSpinner.selectedItemPosition].id
                 val color = colorOptions[colorSpinner.selectedItemPosition].second
                 val icon = Account.sanitizeIcon(iconInput.text.toString())
+                val usagePercent = Account.sanitizeUsagePercent(usagePercentInput.text.toString())
+                val usageNote = Account.sanitizeUsageNote(usageNoteInput.text.toString())
                 when {
                     name.isEmpty() -> toast("Account name is required.")
                     !url.startsWith("http://") && !url.startsWith("https://") ->
@@ -593,6 +864,10 @@ class MainActivity : Activity() {
                             color = color,
                             icon = icon,
                             pinned = pinnedBox.isChecked,
+                            working = workingBox.isChecked,
+                            usagePercent = usagePercent,
+                            resetAt = resetAtMillis,
+                            usageNote = usageNote,
                         )
                         accounts.add(account)
                         store.save(accounts)
@@ -609,6 +884,10 @@ class MainActivity : Activity() {
                         existing.color = color
                         existing.icon = icon
                         existing.pinned = pinnedBox.isChecked
+                        existing.working = workingBox.isChecked
+                        existing.usagePercent = usagePercent
+                        existing.resetAt = resetAtMillis
+                        existing.usageNote = usageNote
                         existing.updatedAt = System.currentTimeMillis()
                         store.save(accounts)
                         refreshList()
@@ -846,6 +1125,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        readyHandler.removeCallbacks(readyRefresh)
         sessions.values.forEach { it.close() }
         sessions.clear()
         super.onDestroy()
@@ -860,10 +1140,10 @@ class MainActivity : Activity() {
             .mapNotNull { it.firstOrNull()?.uppercase() }
             .joinToString("").ifEmpty { "?" }
 
-    private fun rounded(fill: Int, stroke: Int): GradientDrawable =
+    private fun rounded(fill: Int, stroke: Int, radiusDp: Int = 10): GradientDrawable =
         GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(10).toFloat()
+            cornerRadius = dp(radiusDp).toFloat()
             setColor(fill)
             setStroke(dp(1), stroke)
         }

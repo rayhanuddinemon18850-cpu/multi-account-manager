@@ -40,6 +40,22 @@ data class Account(
     var icon: String = "",
     /** Pinned/favorite: shown in the top section. Synced. */
     var pinned: Boolean = false,
+    /** Working set: in use now. Only working accounts can enter Ready
+     *  to continue; waiting ones sit in the Working section. Synced. */
+    var working: Boolean = false,
+    /** Manual usage tracker: 0-100, or null when not tracked. Synced. */
+    var usagePercent: Int? = null,
+    /** Manual usage tracker: epoch millis when usage resets, 0 = unset. Synced. */
+    var resetAt: Long = 0L,
+    /** Manual usage tracker: short free-text status. Synced. */
+    var usageNote: String = "",
+    // Presence flags from the sync file (not persisted): an older sync
+    // file without these fields must not wipe local tracker values,
+    // while a present null/empty value means "cleared" and does.
+    var usagePercentPresent: Boolean = true,
+    var resetAtPresent: Boolean = true,
+    var usageNotePresent: Boolean = true,
+    var workingPresent: Boolean = true,
     /** Epoch millis last opened on THIS device; never synced. */
     var lastUsedAt: Long = 0L,
     /** Epoch millis of last add/edit; Drive-folder sync merge key. */
@@ -59,6 +75,10 @@ data class Account(
         .put("color", color)
         .put("icon", icon)
         .put("pinned", pinned)
+        .put("working", working)
+        .put("usagePercent", usagePercent ?: JSONObject.NULL)
+        .put("resetAt", if (resetAt > 0) SyncTime.toIso(resetAt) else "")
+        .put("usageNote", usageNote)
         .put("lastUsedAt", lastUsedAt)
         .put("updatedAt", updatedAt)
 
@@ -71,6 +91,15 @@ data class Account(
         fun sanitizeIcon(value: String): String =
             value.trim().take(2).uppercase()
 
+        /** 0-100 clamped, or null when unset/invalid. */
+        fun sanitizeUsagePercent(value: Any?): Int? = when (value) {
+            is Number -> value.toInt().coerceIn(0, 100)
+            is String -> value.trim().toIntOrNull()?.coerceIn(0, 100)
+            else -> null
+        }
+
+        fun sanitizeUsageNote(value: String): String = value.trim().take(80)
+
         fun fromJson(json: JSONObject): Account = Account(
             id = json.optString("id", UUID.randomUUID().toString()),
             name = json.optString("name"),
@@ -82,6 +111,14 @@ data class Account(
             color = sanitizeColor(json.optString("color")),
             icon = sanitizeIcon(json.optString("icon")),
             pinned = json.optBoolean("pinned"),
+            working = json.optBoolean("working"),
+            usagePercent = sanitizeUsagePercent(json.opt("usagePercent")),
+            resetAt = SyncTime.parseMillis(json.opt("resetAt")),
+            usageNote = sanitizeUsageNote(json.optString("usageNote")),
+            usagePercentPresent = json.has("usagePercent"),
+            resetAtPresent = json.has("resetAt"),
+            usageNotePresent = json.has("usageNote"),
+            workingPresent = json.has("working"),
             lastUsedAt = SyncTime.parseMillis(json.opt("lastUsedAt")),
             updatedAt = SyncTime.parseMillis(json.opt("updatedAt")),
         )
@@ -91,7 +128,7 @@ data class Account(
 /**
  * Appearance/list settings, persisted locally on this device only
  * (never synced). theme: system|dark|light; accent: #RRGGBB;
- * sort: pinned|name|recent; density: comfortable|compact;
+ * sort: pinned|name|recent|reset|usage; density: comfortable|compact;
  * fontSize: base text size in sp (13-18).
  */
 data class AppSettings(
@@ -105,7 +142,7 @@ data class AppSettings(
     fun sanitized(): AppSettings = AppSettings(
         theme = if (theme in listOf("system", "dark", "light")) theme else "system",
         accent = Account.sanitizeColor(accent).ifEmpty { "#7c5cff" },
-        sort = if (sort in listOf("pinned", "name", "recent")) sort else "pinned",
+        sort = if (sort in listOf("pinned", "name", "recent", "reset", "usage")) sort else "pinned",
         density = if (density in listOf("comfortable", "compact")) density else "comfortable",
         fontSize = fontSize.coerceIn(13, 18),
         showEmail = showEmail,
