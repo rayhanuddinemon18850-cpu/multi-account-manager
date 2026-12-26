@@ -21,8 +21,8 @@ android {
         applicationId = "com.multiaccountmanager.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 115
-        versionName = "1.1.5"
+        versionCode = 117
+        versionName = "1.1.7"
     }
 
     flavorDimensions += "abi"
@@ -43,7 +43,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // App code is tiny next to GeckoView; minify/shrink still on.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
     compileOptions {
@@ -51,6 +57,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging {
+        jniLibs {
+            // Store native libs compressed in the APK (smaller download).
+            useLegacyPackaging = false
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
