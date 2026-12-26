@@ -54,7 +54,8 @@ import java.util.Locale
  *
  * Customization (theme/accent/sort/density/font size/show email) is stored
  * locally only; account color/icon/pinned/working and the manual usage tracker
- * (usagePercent/resetAt/usageNote) sync with the account list.
+ * (usagePercent/resetAt/usageNote and extraUsagePercent/extraUsageNote)
+ * sync with the account list.
  */
 class MainActivity : Activity() {
 
@@ -288,7 +289,8 @@ class MainActivity : Activity() {
         val query = searchInput.text.toString().trim().lowercase()
         if (query.isEmpty()) return accounts
         return accounts.filter {
-            listOf(it.name, it.emailLabel, it.group, it.usageNote,
+            listOf(it.name, it.emailLabel, it.group, it.usageNote, it.extraUsageNote,
+                if (it.extraUsagePercent != null) "extra referral" else "",
                 if (it.working) "working" else "", Presets.byId(it.service).name)
                 .joinToString(" ").lowercase().contains(query)
         }
@@ -434,7 +436,7 @@ class MainActivity : Activity() {
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(when (row.kind) {
                             "ready" -> Color.parseColor("#16A34A")
-                            "waiting" -> Color.parseColor("#D97706")
+                            "waiting" -> Color.parseColor("#3B82F6")
                             else -> muted
                         })
                         setPadding(dp(4), dp(if (compact) 8 else 14), dp(4), dp(4))
@@ -446,6 +448,58 @@ class MainActivity : Activity() {
         if (accounts.isEmpty()) {
             Toast.makeText(this, "No accounts yet. Add your first account below.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** Segmented bar: 20 ticks, filled = percent (5% each). */
+    private fun segmentedBar(percent: Int, compact: Boolean, small: Boolean): LinearLayout {
+        val filled = Math.round(20 * percent / 100f)
+        val barColor = usageColor(percent)
+        val segments = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(if (small) 3 else if (compact) 5 else 7), 0, 0)
+        }
+        val tickHeight = when {
+            small && compact -> 5
+            small -> 6
+            compact -> 6
+            else -> 8
+        }
+        for (i in 0 until 20) {
+            segments.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(3).toFloat()
+                    setColor(if (i < filled) barColor else border)
+                }
+                if (i >= filled) alpha = 0.55f
+            }, LinearLayout.LayoutParams(0, dp(tickHeight), 1f).apply {
+                if (i < 19) rightMargin = dp(3)
+            })
+        }
+        return segments
+    }
+
+    /** Thin continuous bar for the compact dual (Free + Referral) tracker. */
+    private fun thinBar(percent: Int, compact: Boolean, referral: Boolean): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(border)
+            }
+            contentDescription = (if (referral) "Referral " else "Free ") + "$percent% used"
+        }
+        bar.addView(View(this).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(999).toFloat()
+                setColor(if (referral) Color.parseColor("#7C3AED") else usageColor(percent))
+            }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, percent.toFloat()))
+        bar.addView(View(this), LinearLayout.LayoutParams(
+            0, ViewGroup.LayoutParams.MATCH_PARENT, (100 - percent).toFloat()))
+        bar.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(if (compact) 5 else 6)
+        ).apply { topMargin = dp(if (compact) 3 else 4) }
+        return bar
     }
 
     private fun accountRow(account: Account, compact: Boolean, kind: String = ""): View {
@@ -460,7 +514,7 @@ class MainActivity : Activity() {
                 panel,
                 when {
                     ready -> Color.parseColor("#16A34A")
-                    waiting -> Color.parseColor("#D97706")
+                    waiting -> Color.parseColor("#93C5FD")
                     else -> border
                 },
                 radiusDp = 14
@@ -523,19 +577,21 @@ class MainActivity : Activity() {
                 text = "Working"
                 textSize = (settings.fontSize - 4).toFloat()
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.WHITE)
+                setTextColor(Color.parseColor("#1D4ED8"))
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(3), dp(8), dp(3))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(999).toFloat()
-                    setColor(Color.parseColor("#D97706"))
+                    setColor(Color.parseColor("#DBEAFE"))
                 }
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dp(7) })
         }
         val percent = account.usagePercent
-        if (percent != null) {
+        val extraPercent = account.extraUsagePercent
+        val dualUsage = percent != null && extraPercent != null
+        if (percent != null && !dualUsage) {
             nameRow.addView(TextView(this).apply {
                 text = "$percent%"
                 textSize = (settings.fontSize + 1).toFloat()
@@ -546,51 +602,69 @@ class MainActivity : Activity() {
             ).apply { leftMargin = dp(7) })
         }
         meta.addView(nameRow)
-        // Sub line: group, service/email, reset countdown, note.
-        meta.addView(TextView(this).apply {
-            text = listOf(
-                account.group,
-                if (settings.showEmail && account.emailLabel.isNotEmpty()) {
-                    "${preset.name} - ${account.emailLabel}"
-                } else preset.name,
-                resetCountdown(account.resetAt),
-                account.usageNote
-            ).filter { it.isNotEmpty() }.joinToString(" · ")
-            textSize = (settings.fontSize - 2).toFloat()
-            setTextColor(muted)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        })
-        // Segmented usage bar: 20 ticks, filled ticks = percent (5% each).
-        if (percent != null) {
-            val filled = Math.round(20 * percent / 100f)
-            val barColor = usageColor(percent)
-            val segments = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(if (compact) 5 else 7), 0, 0)
-            }
-            for (i in 0 until 20) {
-                segments.addView(View(this).apply {
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(3).toFloat()
-                        setColor(if (i < filled) barColor else border)
-                    }
-                    if (i >= filled) alpha = 0.55f
-                }, LinearLayout.LayoutParams(0, dp(if (compact) 6 else 8), 1f).apply {
-                    if (i < 19) rightMargin = dp(3)
-                })
-            }
-            meta.addView(segments)
+        if (dualUsage) {
+            // Compact dual tracker (mockup): one line, then two thin bars.
+            val countdown = resetCountdown(account.resetAt)
+            meta.addView(TextView(this).apply {
+                text = "Free $percent%" +
+                    (if (countdown.isNotEmpty()) " - $countdown" else "") +
+                    "  |  Referral $extraPercent%"
+                textSize = (settings.fontSize - 2).toFloat()
+                setTextColor(muted)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            // percent/extraPercent are non-null here (dualUsage), smart-cast
+            // does not cross the val, so use !! guarded by dualUsage.
+            meta.addView(thinBar(percent!!, compact, referral = false).apply {
+                (layoutParams as LinearLayout.LayoutParams).topMargin =
+                    dp(if (compact) 4 else 6)
+            })
+            meta.addView(thinBar(extraPercent!!, compact, referral = true))
+        } else {
+            // Sub line: group, service/email, reset countdown, note.
+            meta.addView(TextView(this).apply {
+                text = listOf(
+                    account.group,
+                    if (settings.showEmail && account.emailLabel.isNotEmpty()) {
+                        "${preset.name} - ${account.emailLabel}"
+                    } else preset.name,
+                    resetCountdown(account.resetAt),
+                    account.usageNote
+                ).filter { it.isNotEmpty() }.joinToString(" · ")
+                textSize = (settings.fontSize - 2).toFloat()
+                setTextColor(muted)
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            // Segmented usage bar: 20 ticks, filled ticks = percent (5% each).
+            if (percent != null) meta.addView(segmentedBar(percent, compact, small = false))
+        }
+        // Second tracker alone: extra / referral tokens, small bar labeled Extra.
+        if (!dualUsage && (extraPercent != null || account.extraUsageNote.isNotEmpty())) {
+            meta.addView(TextView(this).apply {
+                text = listOf(
+                    "Extra" + if (extraPercent != null) " $extraPercent%" else "",
+                    account.extraUsageNote
+                ).filter { it.isNotEmpty() }.joinToString(" · ")
+                textSize = (settings.fontSize - 3).toFloat()
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#2563EB"))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(if (compact) 4 else 6), 0, 0)
+            })
+            if (extraPercent != null) meta.addView(segmentedBar(extraPercent, compact, small = true))
         }
         row.addView(meta, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // Quick Working toggle, always visible on the card.
         row.addView(Button(this).apply {
             text = if (account.working) "● Working" else "○ Work"
             textSize = (settings.fontSize - 3).toFloat()
-            setTextColor(if (account.working) Color.WHITE else muted)
+            setTextColor(if (account.working) Color.parseColor("#1D4ED8") else muted)
             background = rounded(
-                if (account.working) Color.parseColor("#D97706") else panel,
-                if (account.working) Color.parseColor("#D97706") else border,
+                if (account.working) Color.parseColor("#DBEAFE") else panel,
+                if (account.working) Color.parseColor("#93C5FD") else border,
                 radiusDp = 999
             )
             setPadding(dp(10), dp(4), dp(10), dp(4))
@@ -807,6 +881,15 @@ class MainActivity : Activity() {
             hint = "Usage note / status (optional)"
             setText(existing?.usageNote ?: "")
         }
+        val extraUsagePercentInput = EditText(this).apply {
+            hint = "Extra / referral token usage % (optional, 0-100)"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setText(existing?.extraUsagePercent?.toString() ?: "")
+        }
+        val extraUsageNoteInput = EditText(this).apply {
+            hint = "Extra token note (optional, e.g. referral tokens)"
+            setText(existing?.extraUsageNote ?: "")
+        }
         val urlInput = EditText(this).apply {
             hint = "Start URL, https://..."
             setText(existing?.startUrl ?: Presets.byId("Muse").url)
@@ -836,6 +919,8 @@ class MainActivity : Activity() {
         container.addView(resetButton)
         container.addView(resetClearButton)
         container.addView(usageNoteInput)
+        container.addView(extraUsagePercentInput)
+        container.addView(extraUsageNoteInput)
         container.addView(urlInput)
 
         AlertDialog.Builder(this)
@@ -850,6 +935,8 @@ class MainActivity : Activity() {
                 val icon = Account.sanitizeIcon(iconInput.text.toString())
                 val usagePercent = Account.sanitizeUsagePercent(usagePercentInput.text.toString())
                 val usageNote = Account.sanitizeUsageNote(usageNoteInput.text.toString())
+                val extraUsagePercent = Account.sanitizeUsagePercent(extraUsagePercentInput.text.toString())
+                val extraUsageNote = Account.sanitizeUsageNote(extraUsageNoteInput.text.toString())
                 when {
                     name.isEmpty() -> toast("Account name is required.")
                     !url.startsWith("http://") && !url.startsWith("https://") ->
@@ -868,6 +955,8 @@ class MainActivity : Activity() {
                             usagePercent = usagePercent,
                             resetAt = resetAtMillis,
                             usageNote = usageNote,
+                            extraUsagePercent = extraUsagePercent,
+                            extraUsageNote = extraUsageNote,
                         )
                         accounts.add(account)
                         store.save(accounts)
@@ -888,6 +977,8 @@ class MainActivity : Activity() {
                         existing.usagePercent = usagePercent
                         existing.resetAt = resetAtMillis
                         existing.usageNote = usageNote
+                        existing.extraUsagePercent = extraUsagePercent
+                        existing.extraUsageNote = extraUsageNote
                         existing.updatedAt = System.currentTimeMillis()
                         store.save(accounts)
                         refreshList()

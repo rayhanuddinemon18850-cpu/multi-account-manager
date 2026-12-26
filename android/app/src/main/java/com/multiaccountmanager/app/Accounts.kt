@@ -49,12 +49,18 @@ data class Account(
     var resetAt: Long = 0L,
     /** Manual usage tracker: short free-text status. Synced. */
     var usageNote: String = "",
+    /** Second tracker, extra/referral tokens: 0-100, or null. Synced. */
+    var extraUsagePercent: Int? = null,
+    /** Second tracker: short note, e.g. referral balance. Synced. */
+    var extraUsageNote: String = "",
     // Presence flags from the sync file (not persisted): an older sync
     // file without these fields must not wipe local tracker values,
     // while a present null/empty value means "cleared" and does.
     var usagePercentPresent: Boolean = true,
     var resetAtPresent: Boolean = true,
     var usageNotePresent: Boolean = true,
+    var extraUsagePercentPresent: Boolean = true,
+    var extraUsageNotePresent: Boolean = true,
     var workingPresent: Boolean = true,
     /** Epoch millis last opened on THIS device; never synced. */
     var lastUsedAt: Long = 0L,
@@ -79,6 +85,8 @@ data class Account(
         .put("usagePercent", usagePercent ?: JSONObject.NULL)
         .put("resetAt", if (resetAt > 0) SyncTime.toIso(resetAt) else "")
         .put("usageNote", usageNote)
+        .put("extraUsagePercent", extraUsagePercent ?: JSONObject.NULL)
+        .put("extraUsageNote", extraUsageNote)
         .put("lastUsedAt", lastUsedAt)
         .put("updatedAt", updatedAt)
 
@@ -115,9 +123,13 @@ data class Account(
             usagePercent = sanitizeUsagePercent(json.opt("usagePercent")),
             resetAt = SyncTime.parseMillis(json.opt("resetAt")),
             usageNote = sanitizeUsageNote(json.optString("usageNote")),
+            extraUsagePercent = sanitizeUsagePercent(json.opt("extraUsagePercent")),
+            extraUsageNote = sanitizeUsageNote(json.optString("extraUsageNote")),
             usagePercentPresent = json.has("usagePercent"),
             resetAtPresent = json.has("resetAt"),
             usageNotePresent = json.has("usageNote"),
+            extraUsagePercentPresent = json.has("extraUsagePercent"),
+            extraUsageNotePresent = json.has("extraUsageNote"),
             workingPresent = json.has("working"),
             lastUsedAt = SyncTime.parseMillis(json.opt("lastUsedAt")),
             updatedAt = SyncTime.parseMillis(json.opt("updatedAt")),
