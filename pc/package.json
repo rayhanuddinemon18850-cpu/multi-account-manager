@@ -44,5 +44,5 @@
     "test": "electron --no-sandbox test/isolation-test.js",
     "test:sync": "node test/sync-test.js"
   },
-  "version": "1.1.4"
+  "version": "1.1.5"
 }
