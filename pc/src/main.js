@@ -6,12 +6,13 @@
 // account stays logged in independently and switching accounts never
 // logs another account out. No passwords are stored by the app.
 
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, nativeTheme, safeStorage } = require('electron');
 const path = require('path');
 const { Store } = require('./store');
 const { PRESETS } = require('./presets');
 const { syncWithFolder } = require('./sync');
 const { checkForUpdate, downloadFile } = require('./update');
+const { FirebaseSync } = require('./firebase');
 
 const TOOLBAR_HEIGHT = 52;
 // Sidebar width is a user setting (220-420); the renderer mirrors it in
@@ -27,6 +28,8 @@ let activeAccountId = null;
 let dialogOpen = false;
 let pendingUpdate = null; // { latestVersion, downloadUrl, fileName } when newer
 let updateBusy = false;
+let firebase = null; // FirebaseSync (account-list sync, optional login)
+let firebaseTimer = null;
 // id -> { view, url, title, canGoBack, canGoForward, loading }
 const accountViews = new Map();
 
@@ -70,6 +73,7 @@ function sendState() {
     accounts: store.listAccounts(),
     settings: store.getSettings(),
     sync: store.getSyncState(),
+    firebase: firebase ? firebase.state() : { configured: false, loggedIn: false, email: '', lastSyncAt: '', lastError: '', syncing: false },
     presets: PRESETS,
     appVersion: app.getVersion(),
     activeAccountId,
@@ -173,6 +177,7 @@ function requireUnlocked() {
 // add/edit/delete — a missing/unmounted Drive folder records an error in
 // the sidebar instead of blocking local work.
 function autoSync() {
+  scheduleFirebaseSync();
   const { folder } = store.getSyncState();
   if (!folder) return null;
   try {
@@ -188,6 +193,34 @@ function autoSync() {
   }
 }
 
+
+// ---- Firebase account sync (optional) ----------------------------------
+// Email/password login; account LIST syncs to Firestore users/{uid}
+// with the same merge as Drive sync. Logged out / unconfigured /
+// offline all mean local-only: failures land in the sidebar status,
+// never block local work. Drive-folder sync remains as an alternative.
+async function runFirebaseSync() {
+  if (!firebase || !firebase.configured || !firebase.loggedIn || !unlocked) return null;
+  try {
+    const result = await firebase.syncNow(store);
+    if (result) {
+      for (const id of result.removedIds) destroyView(id);
+      if (activeAccountId && !store.getAccount(activeAccountId)) activeAccountId = null;
+      layoutActiveView();
+    }
+    sendState();
+    return result;
+  } catch (_) {
+    sendState(); // error is in firebase.state().lastError
+    return null;
+  }
+}
+
+function scheduleFirebaseSync() {
+  if (!firebase || !firebase.configured || !firebase.loggedIn) return;
+  clearTimeout(firebaseTimer);
+  firebaseTimer = setTimeout(() => { runFirebaseSync(); }, 800); // debounce bursts
+}
 
 // ---- auto-update -------------------------------------------------------
 // Checks the (editable) update URL for a newer GitHub release. The
@@ -411,6 +444,38 @@ function registerIpc() {
     return { ok: true };
   });
 
+  ipcMain.handle('firebase:register', async (_e, { email, password }) => {
+    requireUnlocked();
+    const state = await firebase.register(email, password);
+    await runFirebaseSync();
+    sendState();
+    return state;
+  });
+
+  ipcMain.handle('firebase:login', async (_e, { email, password }) => {
+    requireUnlocked();
+    const state = await firebase.login(email, password);
+    await runFirebaseSync();
+    sendState();
+    return state;
+  });
+
+  ipcMain.handle('firebase:logout', () => {
+    requireUnlocked();
+    const state = firebase.logout();
+    sendState();
+    return state;
+  });
+
+  ipcMain.handle('firebase:syncNow', async () => {
+    requireUnlocked();
+    if (!firebase.configured) throw new Error('Firebase sync is not set up yet.');
+    if (!firebase.loggedIn) throw new Error('Log in to sync with Firebase.');
+    const result = await runFirebaseSync();
+    if (!result) throw new Error(firebase.state().lastError || 'Firebase sync failed.');
+    return { ok: true, ...result };
+  });
+
   ipcMain.handle('update:check', async () => {
     requireUnlocked();
     return runUpdateCheck(true);
@@ -507,6 +572,14 @@ function createWindow() {
 
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
+  firebase = new FirebaseSync({
+    dir: app.getPath('userData'),
+    // Encrypt the stored refresh token with the OS keychain when possible.
+    encrypt: safeStorage.isEncryptionAvailable()
+      ? (value) => safeStorage.encryptString(value).toString('base64') : null,
+    decrypt: safeStorage.isEncryptionAvailable()
+      ? (value) => safeStorage.decryptString(Buffer.from(value, 'base64')) : null,
+  });
   nativeTheme.themeSource = store.getSettings().theme;
   unlocked = !store.hasPin();
   registerIpc();
