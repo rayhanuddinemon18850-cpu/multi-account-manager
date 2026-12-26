@@ -79,9 +79,37 @@ Drive itself syncs the folder:
    the system folder picker, then **Sync now**.
 
 What syncs: `id`, `name`, `service`, `url`, `group`, `category` (same as
-group), the email *label*, and `updatedAt`. What never syncs: passwords
-(none are stored), session cookies, or browser storage — you still sign
-in once per device, and each device keeps its own isolated sessions.
+group), the email *label*, the display customization (`color`, `icon`
+letters, `pinned`), and `updatedAt`. What never syncs: passwords
+(none are stored), session cookies, browser storage, the per-device
+last-used time, or appearance settings — you still sign in once per
+device, and each device keeps its own isolated sessions.
+
+## Customization
+
+**Settings** (PC sidebar / Android list screen) — saved on that device
+only, applied immediately on PC:
+
+- Theme: System / Dark / Light
+- Accent color (8 choices)
+- Sort accounts: Pinned first / Name (A-Z) / Recently used
+- List density: Comfortable / Compact
+- Font size (PC slider 12-18px; Android Small/Medium/Large/Extra large)
+- Sidebar width slider (PC only, 220-420px)
+- Show/hide the email label in the account list
+
+**Per account** (Add/Edit dialog, synced with the account list):
+
+- Icon color (Auto = service color, or pick one)
+- Custom icon letters (max 2; blank = initials from the name)
+- Pin/favorite: pinned accounts sit in a **★ Pinned** section on top
+  (PC: star button on the row; Android: long-press → Pin to top)
+
+Accounts are shown in group sections (ungrouped last). On PC each group
+header collapses/expands and that state is remembered; Android shows
+group headers with counts. "Recently used" uses a last-opened time kept
+only on that device, so opening an account never overwrites a newer
+edit from the other device during sync.
 
 Sync runs automatically on start/unlock and after add/edit/delete, and
 manually via **Sync now**. Merging is per account id: the copy with the
