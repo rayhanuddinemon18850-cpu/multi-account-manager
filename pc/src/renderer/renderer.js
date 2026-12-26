@@ -157,7 +157,8 @@ function renderAccountItem(account, sectionKind) {
     workBadge.textContent = 'Working';
     nameRow.appendChild(workBadge);
   }
-  if (account.usagePercent != null) {
+  const dualUsage = account.usagePercent != null && account.extraUsagePercent != null;
+  if (account.usagePercent != null && !dualUsage) {
     const pctEl = document.createElement('span');
     pctEl.className = 'usage-percent ' + usageClass(account.usagePercent);
     pctEl.textContent = account.usagePercent + '%';
@@ -165,34 +166,95 @@ function renderAccountItem(account, sectionKind) {
   }
   meta.appendChild(nameRow);
 
-  // Sub line: service/email, then reset countdown and note.
-  const subParts = [s.showEmail && account.emailLabel
-    ? preset.name + ' - ' + account.emailLabel
-    : preset.name];
   const countdown = resetCountdown(account.resetAt);
-  if (countdown) subParts.push(countdown);
-  if (account.usageNote) subParts.push(account.usageNote);
   const subEl = document.createElement('div');
   subEl.className = 'account-sub';
-  subEl.textContent = subParts.join(' · ');
-  subEl.title = subEl.textContent;
+  if (dualUsage) {
+    // Compact dual tracker (mockup): one line, then two thin bars.
+    subEl.classList.add('dual-usage-line');
+    subEl.textContent = 'Free ' + account.usagePercent + '%'
+      + (countdown ? ' - ' + countdown : '')
+      + '  |  Referral ' + account.extraUsagePercent + '%';
+    subEl.title = [preset.name,
+      s.showEmail ? account.emailLabel : '',
+      account.usageNote, account.extraUsageNote].filter(Boolean).join(' · ');
+  } else {
+    // Sub line: service/email, then reset countdown and note.
+    const subParts = [s.showEmail && account.emailLabel
+      ? preset.name + ' - ' + account.emailLabel
+      : preset.name];
+    if (countdown) subParts.push(countdown);
+    if (account.usageNote) subParts.push(account.usageNote);
+    subEl.textContent = subParts.join(' · ');
+    subEl.title = subEl.textContent;
+  }
   meta.appendChild(subEl);
 
-  // Segmented usage bar: 20 ticks, filled ticks = percent (5% each).
-  if (account.usagePercent != null) {
-    const cls = usageClass(account.usagePercent);
+  // Segmented usage bars: 20 ticks, filled ticks = percent (5% each).
+  const buildBar = (percent, title, extra) => {
+    const cls = usageClass(percent);
     const bar = document.createElement('div');
-    bar.className = 'usage-segments';
-    bar.title = account.usagePercent + '% used'
-      + (countdown ? ' · ' + countdown : '')
-      + (account.usageNote ? ' · ' + account.usageNote : '');
-    const filled = Math.round(USAGE_SEGMENTS * account.usagePercent / 100);
+    bar.className = 'usage-segments' + (extra ? ' extra-segments' : '');
+    bar.title = title;
+    const filled = Math.round(USAGE_SEGMENTS * percent / 100);
     for (let i = 0; i < USAGE_SEGMENTS; i++) {
       const tick = document.createElement('span');
       tick.className = 'usage-tick' + (i < filled ? ' filled ' + cls : '');
       bar.appendChild(tick);
     }
-    meta.appendChild(bar);
+    return bar;
+  };
+  const buildThinBar = (percent, title, referral) => {
+    const bar = document.createElement('div');
+    bar.className = 'thin-usage-bar';
+    bar.title = title;
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', '100');
+    bar.setAttribute('aria-valuenow', String(percent));
+    bar.setAttribute('aria-label', title);
+    const fill = document.createElement('span');
+    fill.className = 'thin-usage-fill ' + (referral ? 'referral' : usageClass(percent));
+    fill.style.width = percent + '%';
+    bar.appendChild(fill);
+    return bar;
+  };
+  if (dualUsage) {
+    const bars = document.createElement('div');
+    bars.className = 'dual-usage-bars';
+    bars.append(
+      buildThinBar(account.usagePercent,
+        'Free: ' + account.usagePercent + '% used'
+        + (countdown ? ' · ' + countdown : '')
+        + (account.usageNote ? ' · ' + account.usageNote : ''), false),
+      buildThinBar(account.extraUsagePercent,
+        'Referral: ' + account.extraUsagePercent + '% used'
+        + (account.extraUsageNote ? ' · ' + account.extraUsageNote : ''), true)
+    );
+    meta.appendChild(bars);
+  } else if (account.usagePercent != null) {
+    meta.appendChild(buildBar(account.usagePercent,
+      account.usagePercent + '% used'
+      + (countdown ? ' · ' + countdown : '')
+      + (account.usageNote ? ' · ' + account.usageNote : ''), false));
+  }
+  // Second tracker alone: extra / referral tokens, small bar labeled Extra.
+  if (!dualUsage && (account.extraUsagePercent != null || account.extraUsageNote)) {
+    const extraRow = document.createElement('div');
+    extraRow.className = 'extra-usage-row';
+    const extraLabel = document.createElement('span');
+    extraLabel.className = 'extra-usage-label';
+    extraLabel.textContent = 'Extra'
+      + (account.extraUsagePercent != null ? ' ' + account.extraUsagePercent + '%' : '')
+      + (account.extraUsageNote ? ' · ' + account.extraUsageNote : '');
+    extraLabel.title = extraLabel.textContent;
+    extraRow.appendChild(extraLabel);
+    if (account.extraUsagePercent != null) {
+      extraRow.appendChild(buildBar(account.extraUsagePercent,
+        'Extra/referral tokens: ' + account.extraUsagePercent + '% used'
+        + (account.extraUsageNote ? ' · ' + account.extraUsageNote : ''), true));
+    }
+    meta.appendChild(extraRow);
   }
 
   const actions = document.createElement('div');
@@ -277,7 +339,7 @@ function render() {
   const visible = state.accounts.filter((a) => {
     if (filter.value !== 'all' && a.service !== filter.value) return false;
     if (!query) return true;
-    return [a.name, a.emailLabel, a.group || '', a.usageNote || '', a.working ? 'working' : '', presetById(a.service).name]
+    return [a.name, a.emailLabel, a.group || '', a.usageNote || '', a.extraUsageNote || '', a.extraUsagePercent != null ? 'extra referral' : '', a.working ? 'working' : '', presetById(a.service).name]
       .join(' ').toLowerCase().includes(query);
   });
 
@@ -450,6 +512,8 @@ function openAccountDialog(account) {
   $('fUsagePercent').value = account && account.usagePercent != null ? account.usagePercent : '';
   $('fResetAt').value = account && account.resetAt ? toLocalInputValue(account.resetAt) : '';
   $('fUsageNote').value = account ? (account.usageNote || '') : '';
+  $('fExtraUsagePercent').value = account && account.extraUsagePercent != null ? account.extraUsagePercent : '';
+  $('fExtraUsageNote').value = account ? (account.extraUsageNote || '') : '';
   const groupOptions = $('groupOptions');
   groupOptions.innerHTML = '';
   for (const g of [...new Set(state.accounts.map((a) => (a.group || '').trim()).filter(Boolean))]) {
@@ -499,6 +563,8 @@ $('dialogSave').addEventListener('click', async () => {
     usagePercent: $('fUsagePercent').value === '' ? null : Number($('fUsagePercent').value),
     resetAt: $('fResetAt').value ? new Date($('fResetAt').value).toISOString() : '',
     usageNote: $('fUsageNote').value,
+    extraUsagePercent: $('fExtraUsagePercent').value === '' ? null : Number($('fExtraUsagePercent').value),
+    extraUsageNote: $('fExtraUsageNote').value,
   };
   try {
     if (editingId) {
