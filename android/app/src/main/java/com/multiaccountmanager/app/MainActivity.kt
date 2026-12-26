@@ -333,99 +333,80 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
-        // Prominent Firebase sync card (like the PC sidebar box).
-        val syncCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(panel, accent, radiusDp = 16)
-            setPadding(dp(14), dp(10), dp(14), dp(12))
+        // Minimal footer: one sync line + one icon row (like PC).
+        fun textLink(label: String, action: () -> Unit) = Button(this).apply {
+            text = label
+            textSize = (settings.fontSize - 3).toFloat()
+            setTextColor(accent)
+            background = null
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            minWidth = 0; minimumWidth = 0
+            setOnClickListener { action() }
         }
-        syncCard.addView(TextView(this).apply {
-            text = "☁  Account sync"
-            textSize = (settings.fontSize).toFloat()
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(textColor)
+        val syncLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(6), dp(4), 0)
+        }
+        syncLine.addView(TextView(this).apply {
+            text = "☁ "
+            textSize = (settings.fontSize - 1).toFloat()
+            setTextColor(accent)
         })
         firebaseStatusLabel = TextView(this).apply {
             textSize = (settings.fontSize - 3).toFloat()
             setTextColor(muted)
-            setPadding(0, dp(4), 0, dp(8))
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        syncCard.addView(firebaseStatusLabel)
-        val firebaseRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        firebaseLoginButton = Button(this).apply {
-            text = "Log in / Register"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { showFirebaseDialog() }
+        syncLine.addView(firebaseStatusLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        firebaseLoginButton = textLink("Log in") { showFirebaseDialog() }
+        syncLine.addView(firebaseLoginButton)
+        firebaseSyncButton = textLink("↻") { runFirebaseSync(showResult = true) }
+        syncLine.addView(firebaseSyncButton)
+        firebaseLogoutButton = textLink("Log out") { confirmFirebaseLogout() }
+        syncLine.addView(firebaseLogoutButton)
+        layout.addView(syncLine)
+        val verifyRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), 0, dp(4), 0)
         }
-        firebaseRow.addView(firebaseLoginButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { rightMargin = dp(8) })
-        firebaseSyncButton = Button(this).apply {
-            text = "Sync now"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { runFirebaseSync(showResult = true) }
+        firebaseVerifyButton = textLink("Resend verification") { resendVerification() }
+        verifyRow.addView(firebaseVerifyButton)
+        firebaseCheckVerifyButton = textLink("Check verification") { checkVerification() }
+        verifyRow.addView(firebaseCheckVerifyButton)
+        layout.addView(verifyRow)
+        val bottomRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(4), 0, 0)
         }
-        firebaseRow.addView(firebaseSyncButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { rightMargin = dp(8) })
-        firebaseLogoutButton = Button(this).apply {
-            text = "Log out"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { confirmFirebaseLogout() }
-        }
-        firebaseRow.addView(firebaseLogoutButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        syncCard.addView(firebaseRow)
-        val verifyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        firebaseVerifyButton = Button(this).apply {
-            text = "Resend verification"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { resendVerification() }
-        }
-        verifyRow.addView(firebaseVerifyButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { rightMargin = dp(8); topMargin = dp(8) })
-        firebaseCheckVerifyButton = Button(this).apply {
-            text = "Check verification"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { checkVerification() }
-        }
-        verifyRow.addView(firebaseCheckVerifyButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { topMargin = dp(8) })
-        syncCard.addView(verifyRow)
-        layout.addView(syncCard, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
-        val bottomRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        bottomRow.addView(Button(this).apply {
-            text = "⏰ Limit resets"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { showLimitResets() }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { rightMargin = dp(8) })
-        bottomRow.addView(Button(this).apply {
-            text = "⬆ Updates"
-            setTextColor(textColor)
-            background = rounded(panel, border)
-            setOnClickListener { checkForUpdates() }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        layout.addView(bottomRow, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(8) })
-
+        fun footerIcon(icon: String, label: String, action: () -> Unit) =
+            Button(this).apply {
+                text = "$icon\n$label"
+                textSize = (settings.fontSize - 4).toFloat()
+                setTextColor(muted)
+                background = null
+                setPadding(0, dp(4), 0, dp(2))
+                setOnClickListener { action() }
+            }
+        bottomRow.addView(footerIcon("⏰", "Resets") { showLimitResets() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bottomRow.addView(footerIcon("⚙", "Settings") { showSettingsDialog() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bottomRow.addView(footerIcon("⬆", "Updates") { checkForUpdates() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        layout.addView(bottomRow)
         layout.addView(Button(this).apply {
             text = "+  Add account"
-            textSize = (settings.fontSize + 1).toFloat()
+            textSize = settings.fontSize.toFloat()
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = rounded(accent, accent, radiusDp = 999)
-            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setPadding(dp(20), dp(8), dp(20), dp(8))
             setOnClickListener { showAccountDialog(null) }
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(10) })
+        ).apply { topMargin = dp(6) })
 
         return layout
     }
@@ -608,20 +589,18 @@ class MainActivity : Activity() {
             firebaseCheckVerifyButton.visibility =
                 if (firebase.loggedIn && !firebase.emailVerified) View.VISIBLE else View.GONE
             firebaseStatusLabel.text = when {
-                !firebase.configured ->
-                    "Account sync (Firebase): not set up yet. The app works local-only."
-                firebase.lastError.isNotEmpty() ->
-                    "Account sync (Firebase) error: ${firebase.lastError}"
+                !firebase.configured -> "Local only"
+                firebase.lastError.isNotEmpty() -> "Sync error"
                 firebase.loggedIn -> {
                     val last = firebase.lastSyncAt
-                    "Account sync (Firebase): ${firebase.email}" +
-                        (if (firebase.emailVerified) " · Verified ✓" else " · Email not verified") + "." +
-                        if (last > 0) " Last synced " + java.text.DateFormat
-                            .getDateTimeInstance().format(java.util.Date(last)) + "."
-                        else " Account list syncs to your other devices."
+                    firebase.email +
+                        (if (firebase.emailVerified) " ✓" else " · not verified") +
+                        if (last > 0) " · " + java.text.DateFormat
+                            .getTimeInstance(java.text.DateFormat.SHORT)
+                            .format(java.util.Date(last))
+                        else ""
                 }
-                else ->
-                    "Account sync (Firebase): not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync."
+                else -> "Not synced"
             }
         }
         if (::subtitleLabel.isInitialized) {
