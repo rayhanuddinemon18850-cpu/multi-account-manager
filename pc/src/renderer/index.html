@@ -59,7 +59,6 @@
       </div>
       <div class="footer-icons">
         <button id="statusBtn" title="Status overview"><span>&#128202;</span>Status</button>
-        <button id="limitResetsBtn" title="Limit resets"><span>&#9200;</span>Resets</button>
         <button id="settingsBtn" title="Settings"><span>&#9881;</span>Settings</button>
         <button id="pinBtn" title="PIN lock settings"><span>&#128274;</span>PIN</button>
         <button id="updateCheckBtn" title="Check for updates"><span>&#11014;</span>Updates</button>
@@ -128,17 +127,11 @@
       <label class="check-row">
         <input id="fPinned" type="checkbox" /> Pin to top (favorite)
       </label>
-      <label class="check-row">
-        <input id="fWorking" type="checkbox" /> Working now (in my working set)
-      </label>
       <label>Usage % (optional, 0-100 — blank = not tracked)
         <input id="fUsagePercent" type="number" min="0" max="100" step="1" placeholder="e.g. 80" autocomplete="off" />
       </label>
-      <label>Usage resets at (optional)
-        <input id="fResetAt" type="datetime-local" autocomplete="off" />
-      </label>
       <label>Usage note / status (optional)
-        <input id="fUsageNote" type="text" maxlength="80" placeholder="e.g. weekly limit, resets Monday" autocomplete="off" />
+        <input id="fUsageNote" type="text" maxlength="80" placeholder="e.g. weekly limit" autocomplete="off" />
       </label>
       <label>Extra / referral token usage % (optional, 0-100 — blank = not tracked)
         <input id="fExtraUsagePercent" type="number" min="0" max="100" step="1" placeholder="e.g. 35" autocomplete="off" />
@@ -176,7 +169,6 @@
           <option value="pinned">Pinned first, then name</option>
           <option value="name">Name (A-Z)</option>
           <option value="recent">Recently used</option>
-          <option value="reset">Reset soonest</option>
           <option value="usage">Usage lowest</option>
           <option value="manual">Manual (drag to reorder)</option>
         </select>
@@ -195,9 +187,6 @@
       </label>
       <label class="check-row">
         <input id="sShowEmail" type="checkbox" /> Show email label in list
-      </label>
-      <label class="check-row">
-        <input id="sReadyFirst" type="checkbox" /> Ready accounts sorted to top
       </label>
       <label>Services / presets (hide ones you don't use; add your own)</label>
       <div id="sPresetList" class="preset-list"></div>
@@ -218,7 +207,7 @@
          releases page is made public or a working link is pasted above.
          Installing an update keeps your accounts and logins.</p>
       <p class="muted">Settings stay on this PC. Account color, icon letters,
-         pin, working set and usage tracker sync with the account list.</p>
+         pin and usage tracker sync with the account list.</p>
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button id="settingsClose" class="primary">Done</button>
@@ -250,44 +239,6 @@
     </div>
   </div>
 
-  <!-- Limit resets dialog: every account with a reset time, soonest first -->
-  <div id="limitResetsDialog" class="dialog-backdrop hidden">
-    <div class="dialog">
-      <h2>Limit resets</h2>
-      <p class="muted">Accounts with a usage limit reset time, soonest first.
-         Set usage % and reset time in each account's Edit dialog.</p>
-      <div id="limitResetsList"></div>
-      <div class="dialog-actions">
-        <span class="spacer"></span>
-        <button id="limitResetsClose" class="primary">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Quick reset-time dialog (clock on the account card) -->
-  <div id="resetDialog" class="dialog-backdrop hidden">
-    <div class="dialog">
-      <h2 id="resetDialogTitle">Reset time</h2>
-      <p class="muted">When does this account's limit reset? Claude's free
-         limit resets about 5 hours after it is hit — or tap the clock
-         time Claude shows you.</p>
-      <div class="reset-presets">
-        <button data-reset-hours="1">+1h</button>
-        <button data-reset-hours="3">+3h</button>
-        <button data-reset-hours="5">+5h</button>
-      </div>
-      <label>Or pick date / time
-        <input id="fQuickResetAt" type="datetime-local" autocomplete="off" />
-      </label>
-      <div class="dialog-actions">
-        <button id="resetClear" class="danger">Clear</button>
-        <span class="spacer"></span>
-        <button id="resetCancel" class="ghost">Cancel</button>
-        <button id="resetSave" class="primary">Save</button>
-      </div>
-    </div>
-  </div>
-
   <!-- PIN settings dialog -->
   <div id="pinDialog" class="dialog-backdrop hidden">
     <div class="dialog">
@@ -311,7 +262,10 @@
     </div>
   </div>
 
-  <div id="promptDialog" class="overlay hidden">
+  <!-- Must be dialog-backdrop like every other dialog: "overlay" had
+       no CSS rule, so the prompt rendered in normal flow under the
+       fixed sidebar and + Category looked dead (v1.1.9). -->
+  <div id="promptDialog" class="dialog-backdrop hidden">
     <div class="dialog">
       <h2 id="promptTitle">Category</h2>
       <label><span id="promptLabel">Name</span>
