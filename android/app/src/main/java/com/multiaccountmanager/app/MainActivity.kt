@@ -17,6 +17,7 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -86,12 +87,13 @@ class MainActivity : Activity() {
     private lateinit var urlLabel: TextView
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
-    private lateinit var syncStatusLabel: TextView
-    private lateinit var syncNowButton: Button
     private lateinit var firebaseStatusLabel: TextView
     private lateinit var firebaseLoginButton: Button
     private lateinit var firebaseSyncButton: Button
     private lateinit var firebaseLogoutButton: Button
+    private lateinit var firebaseVerifyButton: Button
+    private lateinit var firebaseCheckVerifyButton: Button
+    private var activeSince: Long = 0L // usage-time tracking (local only)
 
     // Palette, recomputed from settings in applyPalette().
     private var bg = Color.parseColor("#0F172A")
@@ -293,29 +295,32 @@ class MainActivity : Activity() {
         }
         firebaseRow.addView(firebaseLogoutButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         layout.addView(firebaseRow)
-
-        syncStatusLabel = TextView(this).apply {
-            textSize = (settings.fontSize - 3).toFloat()
-            setTextColor(muted)
-            setPadding(dp(2), dp(10), dp(2), dp(6))
-        }
-        layout.addView(syncStatusLabel)
-        val syncRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        syncRow.addView(Button(this).apply {
-            text = "Choose Drive folder"
+        val verifyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        firebaseVerifyButton = Button(this).apply {
+            text = "Resend verification"
             setTextColor(textColor)
             background = rounded(panel, border)
-            setOnClickListener { pickSyncFolder() }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            .apply { rightMargin = dp(8) })
-        syncNowButton = Button(this).apply {
-            text = "Sync now"
+            setOnClickListener { resendVerification() }
+        }
+        verifyRow.addView(firebaseVerifyButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { rightMargin = dp(8); topMargin = dp(8) })
+        firebaseCheckVerifyButton = Button(this).apply {
+            text = "Check verification"
             setTextColor(textColor)
             background = rounded(panel, border)
-            setOnClickListener { runSync(showResult = true) }
+            setOnClickListener { checkVerification() }
         }
-        syncRow.addView(syncNowButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        layout.addView(syncRow)
+        verifyRow.addView(firebaseCheckVerifyButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { topMargin = dp(8) })
+        layout.addView(verifyRow)
+        layout.addView(Button(this).apply {
+            text = "Limit resets"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { showLimitResets() }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
 
         layout.addView(Button(this).apply {
             text = "Check for updates"
@@ -463,19 +468,6 @@ class MainActivity : Activity() {
 
     private fun refreshList() {
         if (!::accountListView.isInitialized) return
-        if (::syncStatusLabel.isInitialized) {
-            val folder = store.syncFolderUri
-            syncNowButton.isEnabled = folder != null
-            syncStatusLabel.text = if (folder == null) {
-                "Google Drive sync: no folder chosen. Account list only - passwords/sessions never sync."
-            } else {
-                val last = store.lastSyncAt
-                "Google Drive sync folder chosen." +
-                    if (last > 0) " Last synced " + java.text.DateFormat.getDateTimeInstance()
-                        .format(java.util.Date(last)) + "."
-                    else " Tap Sync now."
-            }
-        }
         if (::firebaseStatusLabel.isInitialized) {
             firebaseLoginButton.visibility =
                 if (firebase.configured && !firebase.loggedIn) View.VISIBLE else View.GONE
@@ -483,14 +475,19 @@ class MainActivity : Activity() {
                 if (firebase.loggedIn) View.VISIBLE else View.GONE
             firebaseLogoutButton.visibility =
                 if (firebase.loggedIn) View.VISIBLE else View.GONE
+            firebaseVerifyButton.visibility =
+                if (firebase.loggedIn && !firebase.emailVerified) View.VISIBLE else View.GONE
+            firebaseCheckVerifyButton.visibility =
+                if (firebase.loggedIn && !firebase.emailVerified) View.VISIBLE else View.GONE
             firebaseStatusLabel.text = when {
                 !firebase.configured ->
-                    "Account sync (Firebase): not set up yet. The app works local-only; Drive sync below still works."
+                    "Account sync (Firebase): not set up yet. The app works local-only."
                 firebase.lastError.isNotEmpty() ->
                     "Account sync (Firebase) error: ${firebase.lastError}"
                 firebase.loggedIn -> {
                     val last = firebase.lastSyncAt
-                    "Account sync (Firebase): ${firebase.email}." +
+                    "Account sync (Firebase): ${firebase.email}" +
+                        (if (firebase.emailVerified) " · Verified ✓" else " · Email not verified") + "." +
                         if (last > 0) " Last synced " + java.text.DateFormat
                             .getDateTimeInstance().format(java.util.Date(last)) + "."
                         else " Account list syncs to your other devices."
@@ -706,6 +703,7 @@ class MainActivity : Activity() {
                         "${preset.name} - ${account.emailLabel}"
                     } else preset.name,
                     resetCountdown(account.resetAt),
+                    formatUsageTime(account.totalUsageMs),
                     account.usageNote
                 ).filter { it.isNotEmpty() }.joinToString(" · ")
                 textSize = (settings.fontSize - 2).toFloat()
@@ -1353,6 +1351,30 @@ class MainActivity : Activity() {
                 InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         container.addView(passwordInput)
+        container.addView(Button(this).apply {
+            text = "Forgot password?"
+            setOnClickListener {
+                val email = emailInput.text.toString()
+                if (!FirebaseSync.isGmailAddress(email)) {
+                    emailInput.error = FirebaseSync.GMAIL_ONLY_MESSAGE
+                    toast("Enter your Gmail address first, then tap Forgot password.")
+                } else {
+                    toast("Sending password reset email...")
+                    Thread {
+                        try {
+                            firebase.sendPasswordReset(email)
+                            runOnUiThread {
+                                toast("Password reset email sent. Check your Gmail inbox.")
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                toast(e.message ?: "Could not send reset email.")
+                            }
+                        }
+                    }.start()
+                }
+            }
+        })
         val dialog = AlertDialog.Builder(this)
             .setTitle("Account sync (Firebase)")
             .setView(container)
@@ -1391,6 +1413,66 @@ class MainActivity : Activity() {
                 .setOnClickListener { submit(true) }
         }
         dialog.show()
+    }
+
+    private fun formatUsageTime(ms: Long): String {
+        val totalMin = ms / 60000
+        if (totalMin < 1) return ""
+        val h = totalMin / 60
+        val m = totalMin % 60
+        return "Used " + (if (h > 0) "${h}h " else "") + "${m}m"
+    }
+
+    /** Every account with a limit reset time, soonest first. */
+    private fun showLimitResets() {
+        val withReset = accounts.filter { it.resetAt > 0 }
+            .sortedBy { it.resetAt }
+        val message = if (withReset.isEmpty()) {
+            "No accounts have a limit reset time yet. Edit an account to set usage % and reset time."
+        } else withReset.joinToString("\n\n") { account ->
+            account.name +
+                (account.usagePercent?.let { " · $it% used" } ?: "") +
+                " · " + resetCountdown(account.resetAt).ifEmpty { "reset passed" } +
+                " (" + java.text.DateFormat.getDateTimeInstance()
+                    .format(java.util.Date(account.resetAt)) + ")" +
+                formatUsageTime(account.totalUsageMs).let {
+                    if (it.isEmpty()) "" else " · $it"
+                }
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Limit resets")
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun resendVerification() {
+        toast("Sending verification email...")
+        Thread {
+            try {
+                firebase.sendEmailVerification()
+                runOnUiThread {
+                    toast("Verification email sent. Open it, then tap Check verification.")
+                    refreshList()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast(e.message ?: "Could not send verification email.") }
+            }
+        }.start()
+    }
+
+    private fun checkVerification() {
+        Thread {
+            try {
+                val verified = firebase.refreshEmailVerified()
+                runOnUiThread {
+                    toast(if (verified) "Email verified ✓" else "Not verified yet. Open the verification email first.")
+                    refreshList()
+                }
+            } catch (e: Exception) {
+                runOnUiThread { toast(e.message ?: "Could not check verification.") }
+            }
+        }.start()
     }
 
     private fun confirmFirebaseLogout() {
@@ -1433,70 +1515,12 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    // ------------------------------------------------------- Drive sync
-
-    private fun pickSyncFolder() {
-        // Storage Access Framework: user picks the (separate) Google Drive
-        // folder. No OAuth client secret; Drive app does the syncing.
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-            )
-        }
-        @Suppress("DEPRECATION")
-        startActivityForResult(intent, REQUEST_SYNC_FOLDER)
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_SYNC_FOLDER || resultCode != RESULT_OK) return
-        val treeUri: Uri = data?.data ?: return
-        try {
-            DriveFolderSync.rememberFolder(this, store, treeUri)
-            toast("Sync folder chosen. Syncing account list...")
-            refreshList()
-            runSync(showResult = true)
-        } catch (e: Exception) {
-            toast("Could not use that folder: ${e.message}")
-        }
-    }
-
     /**
-     * Background sync of every configured channel: Firebase account
-     * sync (when logged in) and Drive-folder sync (when a folder is
-     * chosen). Each is independent; with neither set up the app is
-     * local-only and this silently does nothing.
+     * Background Firebase account sync (when logged in). Logged out
+     * the app is local-only and this silently does nothing.
      */
     private fun runSync(showResult: Boolean) {
-        runFirebaseSync(showResult = false)
-        if (store.syncFolderUri == null) {
-            if (showResult && !firebase.loggedIn) {
-                toast("Choose a Google Drive sync folder first.")
-            }
-            return
-        }
-        Thread {
-            try {
-                val removedIds = DriveFolderSync.syncNow(this, store, accounts)
-                runOnUiThread {
-                    for (id in removedIds) {
-                        sessions.remove(id)?.close()
-                        ensureRuntime().storageController.clearDataForSessionContext(id)
-                        if (currentAccount?.id == id) showList()
-                    }
-                    refreshList()
-                    if (showResult) toast("Synced ${accounts.size} account(s).")
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    refreshList()
-                    if (showResult) toast("Sync failed: ${e.message}")
-                }
-            }
-        }.start()
+        runFirebaseSync(showResult = showResult)
     }
 
     // ------------------------------------------------------------- browser UI
@@ -1559,8 +1583,22 @@ class MainActivity : Activity() {
 
     private fun currentSession(): GeckoSession? = currentAccount?.let { sessions[it.id] }
 
+    private fun flushUsageTime() {
+        val current = currentAccount
+        if (current != null && activeSince > 0) {
+            val add = System.currentTimeMillis() - activeSince
+            if (add > 0) {
+                current.totalUsageMs += add
+                store.save(accounts)
+            }
+        }
+        activeSince = if (current != null) System.currentTimeMillis() else 0L
+    }
+
     private fun openAccount(account: Account) {
+        if (currentAccount?.id != account.id) flushUsageTime()
         currentAccount = account
+        activeSince = System.currentTimeMillis()
         // Local last-used for "recently used" sorting; does not bump
         // updatedAt, so opening an account never overwrites a newer
         // edit from the other device during sync.
@@ -1610,6 +1648,7 @@ class MainActivity : Activity() {
     }
 
     private fun showList() {
+        flushUsageTime(); activeSince = 0L
         browserScreen.visibility = View.GONE
         listScreen.visibility = View.VISIBLE
         refreshList()
@@ -1626,6 +1665,34 @@ class MainActivity : Activity() {
         if (currentAccount?.id == account.id) showList()
     }
 
+    // Hardware-keyboard shortcuts: Ctrl+1..9 jumps to the Nth account,
+    // Ctrl+Tab / Ctrl+Shift+Tab cycles (same as PC).
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.isCtrlPressed &&
+            !event.isAltPressed && accounts.isNotEmpty()
+        ) {
+            val digit = when (event.keyCode) {
+                in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
+                    event.keyCode - KeyEvent.KEYCODE_1
+                else -> -1
+            }
+            val target = when {
+                digit >= 0 -> accounts.getOrNull(digit)
+                event.keyCode == KeyEvent.KEYCODE_TAB -> {
+                    val idx = accounts.indexOfFirst { it.id == currentAccount?.id }
+                    val step = if (event.isShiftPressed) -1 else 1
+                    accounts[(idx + step + accounts.size) % accounts.size]
+                }
+                else -> null
+            }
+            if (target != null) {
+                openAccount(target)
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
@@ -1636,6 +1703,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        flushUsageTime(); activeSince = 0L
         readyHandler.removeCallbacks(readyRefresh)
         sessions.values.forEach { it.close() }
         sessions.clear()
@@ -1671,6 +1739,5 @@ class MainActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     companion object {
-        private const val REQUEST_SYNC_FOLDER = 4711
     }
 }
