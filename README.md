@@ -81,7 +81,8 @@ Drive itself syncs the folder:
 What syncs: `id`, `name`, `service`, `url`, `group`, `category` (same as
 group), the email *label*, the display customization (`color`, `icon`
 letters, `pinned`, `working`), the manual usage tracker (`usagePercent`,
-`resetAt`, `usageNote`), and `updatedAt`. What never syncs: passwords
+`resetAt`, `usageNote`), the extra/referral-token tracker
+(`extraUsagePercent`, `extraUsageNote`), and `updatedAt`. What never syncs: passwords
 (none are stored), session cookies, browser storage, the per-device
 last-used time, or appearance settings — you still sign in once per
 device, and each device keeps its own isolated sessions.
@@ -131,6 +132,15 @@ only, applied immediately on PC:
   list refreshes every minute, so an account appears there on its own
   when its reset time comes. PC uses a date/time field in the dialog;
   Android uses date + time pickers with a clear button.
+- **Extra / referral token tracker** (second tracker per account, for
+  e.g. Muse referral tokens beside the free limit): extra usage percent
+  (0-100, blank = not tracked) and a short note. When both trackers are
+  set, the card stays compact: one line (`Free 80% - resets in 2d 0h |
+  Referral 25%`) over two thin stacked bars (free in green/orange/red,
+  referral in purple), with notes in the tooltip (PC). With only the
+  extra tracker set, the card shows a smaller segmented bar labeled
+  **Extra**; both fields sync with the account list. Working accounts are marked in soft blue (light-blue pill/badge
+  and border).
 
 Accounts are shown in group sections (ungrouped last). On PC each group
 header collapses/expands and that state is remembered; Android shows
