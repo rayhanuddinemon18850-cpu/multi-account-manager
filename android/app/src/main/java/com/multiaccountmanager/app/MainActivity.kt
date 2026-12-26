@@ -66,6 +66,7 @@ import java.util.Locale
 class MainActivity : Activity() {
 
     private lateinit var store: AccountStore
+    private lateinit var firebase: FirebaseSync
     private var accounts: MutableList<Account> = mutableListOf()
     private lateinit var settings: AppSettings
 
@@ -87,6 +88,10 @@ class MainActivity : Activity() {
     private lateinit var forwardButton: Button
     private lateinit var syncStatusLabel: TextView
     private lateinit var syncNowButton: Button
+    private lateinit var firebaseStatusLabel: TextView
+    private lateinit var firebaseLoginButton: Button
+    private lateinit var firebaseSyncButton: Button
+    private lateinit var firebaseLogoutButton: Button
 
     // Palette, recomputed from settings in applyPalette().
     private var bg = Color.parseColor("#0F172A")
@@ -120,6 +125,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = AccountStore(this)
+        firebase = FirebaseSync(this)
         accounts = store.load()
         settings = store.loadSettings()
         applyPalette()
@@ -255,6 +261,38 @@ class MainActivity : Activity() {
         layout.addView(accountListView, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
+
+        firebaseStatusLabel = TextView(this).apply {
+            textSize = (settings.fontSize - 3).toFloat()
+            setTextColor(muted)
+            setPadding(dp(2), dp(10), dp(2), dp(6))
+        }
+        layout.addView(firebaseStatusLabel)
+        val firebaseRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        firebaseLoginButton = Button(this).apply {
+            text = "Log in / Register"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { showFirebaseDialog() }
+        }
+        firebaseRow.addView(firebaseLoginButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { rightMargin = dp(8) })
+        firebaseSyncButton = Button(this).apply {
+            text = "Sync now"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { runFirebaseSync(showResult = true) }
+        }
+        firebaseRow.addView(firebaseSyncButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { rightMargin = dp(8) })
+        firebaseLogoutButton = Button(this).apply {
+            text = "Log out"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { confirmFirebaseLogout() }
+        }
+        firebaseRow.addView(firebaseLogoutButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        layout.addView(firebaseRow)
 
         syncStatusLabel = TextView(this).apply {
             textSize = (settings.fontSize - 3).toFloat()
@@ -436,6 +474,29 @@ class MainActivity : Activity() {
                     if (last > 0) " Last synced " + java.text.DateFormat.getDateTimeInstance()
                         .format(java.util.Date(last)) + "."
                     else " Tap Sync now."
+            }
+        }
+        if (::firebaseStatusLabel.isInitialized) {
+            firebaseLoginButton.visibility =
+                if (firebase.configured && !firebase.loggedIn) View.VISIBLE else View.GONE
+            firebaseSyncButton.visibility =
+                if (firebase.loggedIn) View.VISIBLE else View.GONE
+            firebaseLogoutButton.visibility =
+                if (firebase.loggedIn) View.VISIBLE else View.GONE
+            firebaseStatusLabel.text = when {
+                !firebase.configured ->
+                    "Account sync (Firebase): not set up yet. The app works local-only; Drive sync below still works."
+                firebase.lastError.isNotEmpty() ->
+                    "Account sync (Firebase) error: ${firebase.lastError}"
+                firebase.loggedIn -> {
+                    val last = firebase.lastSyncAt
+                    "Account sync (Firebase): ${firebase.email}." +
+                        if (last > 0) " Last synced " + java.text.DateFormat
+                            .getDateTimeInstance().format(java.util.Date(last)) + "."
+                        else " Account list syncs to your other devices."
+                }
+                else ->
+                    "Account sync (Firebase): not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync."
             }
         }
         rows = buildRows(visibleAccounts())
@@ -1267,6 +1328,111 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ---------------------------------------------------- Firebase sync
+
+    private fun showFirebaseDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        container.addView(TextView(this).apply {
+            text = "Your account list (names, groups, colors, usage tracker) syncs to your other devices. Passwords and logged-in sessions never sync - you sign in to each service on each device."
+            textSize = (settings.fontSize - 2).toFloat()
+            setTextColor(muted)
+            setPadding(0, 0, 0, dp(10))
+        })
+        val emailInput = EditText(this).apply {
+            hint = "Gmail address"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        container.addView(emailInput)
+        val passwordInput = EditText(this).apply {
+            hint = "Password"
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        container.addView(passwordInput)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Account sync (Firebase)")
+            .setView(container)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Register", null)
+            .setPositiveButton("Log in", null)
+            .create()
+        dialog.setOnShowListener {
+            val submit = { register: Boolean ->
+                val email = emailInput.text.toString()
+                val password = passwordInput.text.toString()
+                if (!FirebaseSync.isGmailAddress(email)) {
+                    emailInput.error = FirebaseSync.GMAIL_ONLY_MESSAGE
+                    toast(FirebaseSync.GMAIL_ONLY_MESSAGE)
+                } else {
+                toast(if (register) "Creating account..." else "Logging in...")
+                Thread {
+                    try {
+                        if (register) firebase.register(email, password)
+                        else firebase.login(email, password)
+                        runOnUiThread {
+                            dialog.dismiss()
+                            toast("Logged in as ${firebase.email}. Syncing account list...")
+                            refreshList()
+                            runFirebaseSync(showResult = true)
+                        }
+                    } catch (e: Exception) {
+                        runOnUiThread { toast(e.message ?: "Could not log in.") }
+                    }
+                }.start()
+                }
+            }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener { submit(false) }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+                .setOnClickListener { submit(true) }
+        }
+        dialog.show()
+    }
+
+    private fun confirmFirebaseLogout() {
+        AlertDialog.Builder(this)
+            .setTitle("Log out of Firebase sync?")
+            .setMessage("Your accounts stay on this phone; they just stop syncing.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Log out") { _, _ ->
+                firebase.logout()
+                refreshList()
+                toast("Logged out. Account list stays on this phone.")
+            }
+            .show()
+    }
+
+    /** Background Firebase sync; silently skipped when logged out. */
+    private fun runFirebaseSync(showResult: Boolean) {
+        if (!firebase.configured || !firebase.loggedIn) {
+            if (showResult) toast("Log in to sync with Firebase.")
+            return
+        }
+        Thread {
+            try {
+                val removedIds = firebase.syncNow(store, accounts) ?: emptyList()
+                runOnUiThread {
+                    for (id in removedIds) {
+                        sessions.remove(id)?.close()
+                        ensureRuntime().storageController.clearDataForSessionContext(id)
+                        if (currentAccount?.id == id) showList()
+                    }
+                    refreshList()
+                    if (showResult) toast("Synced ${accounts.size} account(s).")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    refreshList()
+                    if (showResult) toast("Sync failed: ${e.message}")
+                }
+            }
+        }.start()
+    }
+
     // ------------------------------------------------------- Drive sync
 
     private fun pickSyncFolder() {
@@ -1298,10 +1464,18 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Background sync; silently skipped until a folder is chosen. */
+    /**
+     * Background sync of every configured channel: Firebase account
+     * sync (when logged in) and Drive-folder sync (when a folder is
+     * chosen). Each is independent; with neither set up the app is
+     * local-only and this silently does nothing.
+     */
     private fun runSync(showResult: Boolean) {
+        runFirebaseSync(showResult = false)
         if (store.syncFolderUri == null) {
-            if (showResult) toast("Choose a Google Drive sync folder first.")
+            if (showResult && !firebase.loggedIn) {
+                toast("Choose a Google Drive sync folder first.")
+            }
             return
         }
         Thread {
