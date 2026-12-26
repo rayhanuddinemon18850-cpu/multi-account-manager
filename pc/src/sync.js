@@ -18,6 +18,16 @@
 // older than the account itself is ignored (the account was re-created /
 // edited after the delete).
 
+// Same avatar rule as store.js: '' | emoji | small data:image (<=90k).
+function sanitizeAvatar(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  if (v.startsWith('data:image/')) {
+    return v.length <= 90000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(v) ? v : '';
+  }
+  return v.length <= 16 && !/[<>"'\s]/.test(v) ? v : '';
+}
+
 function toMillis(value) {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   const parsed = Date.parse(String(value || ''));
@@ -57,6 +67,7 @@ function toSyncAccount(account) {
     category: group,
     color: /^#[0-9a-fA-F]{6}$/.test(String(account.color || '')) ? String(account.color).toLowerCase() : '',
     icon: String(account.icon || '').trim().slice(0, 2).toUpperCase(),
+    avatar: sanitizeAvatar(account.avatar),
     pinned: Boolean(account.pinned),
     working: Boolean(account.working),
     usagePercent: sanitizeUsagePercent(account.usagePercent),
@@ -90,6 +101,9 @@ function fromSyncAccount(synced, local) {
     icon: synced.icon != null
       ? String(synced.icon).trim().slice(0, 2).toUpperCase()
       : String((local && local.icon) || ''),
+    avatar: synced.avatar != null
+      ? sanitizeAvatar(synced.avatar)
+      : sanitizeAvatar(local && local.avatar),
     pinned: synced.pinned != null ? Boolean(synced.pinned) : Boolean(local && local.pinned),
     working: synced.working != null ? Boolean(synced.working) : Boolean(local && local.working),
     // Usage tracker syncs; absent in an older payload = keep local,
@@ -111,16 +125,46 @@ function fromSyncAccount(synced, local) {
       : String((local && local.extraUsageNote) || ''),
     lastUsedAt: (local && local.lastUsedAt) || '',
     totalUsageMs: Math.max(0, Number(local && local.totalUsageMs) || 0),
+    todayUsageMs: Math.max(0, Number(local && local.todayUsageMs) || 0),
+    usageDay: (local && local.usageDay) || '',
     createdAt: (local && local.createdAt) || toIso(synced.updatedAt),
     updatedAt: toIso(synced.updatedAt),
   };
 }
 
-function buildSyncPayload(accounts, tombstones) {
+function sanitizeMeta(meta) {
+  const m = meta || {};
+  const strList = (v) => [...new Set((Array.isArray(v) ? v : [])
+    .map((g) => String(g).trim().slice(0, 60)).filter(Boolean))];
+  return {
+    categories: strList(m.categories),
+    hiddenServices: strList(m.hiddenServices),
+    hiddenCategories: strList(m.hiddenCategories),
+    accountOrder: [...new Set((Array.isArray(m.accountOrder) ? m.accountOrder : [])
+      .map((g) => String(g).trim().slice(0, 80)).filter(Boolean))],
+    customPresets: (Array.isArray(m.customPresets) ? m.customPresets : [])
+      .filter((p) => p && p.id && p.name).slice(0, 50).map((p) => ({
+        id: String(p.id).slice(0, 60), name: String(p.name).trim().slice(0, 60),
+        url: /^https?:\/\//i.test(String(p.url || '')) ? String(p.url).trim().slice(0, 500) : '',
+        color: /^#[0-9a-fA-F]{6}$/.test(String(p.color || '')) ? String(p.color).toLowerCase() : '#64748b',
+      })),
+    updatedAt: toIso(m.updatedAt || m.metaUpdatedAt),
+  };
+}
+// Newer meta wins whole (categories + hidden lists + custom presets),
+// so un-hiding on one device is not undone by the other.
+function mergeMeta(localMeta, remoteMeta) {
+  const local = sanitizeMeta(localMeta);
+  const remote = sanitizeMeta(remoteMeta);
+  return toMillis(remote.updatedAt) > toMillis(local.updatedAt) ? remote : local;
+}
+
+function buildSyncPayload(accounts, tombstones, meta) {
   return {
     version: 1,
     app: 'multi-account-manager',
     updatedAt: new Date().toISOString(),
+    meta: sanitizeMeta(meta),
     accounts: (accounts || []).map(toSyncAccount),
     tombstones: (tombstones || []).map((t) => ({
       id: String(t.id),
@@ -131,7 +175,7 @@ function buildSyncPayload(accounts, tombstones) {
 }
 
 function parseSyncPayload(raw) {
-  if (!raw) return { accounts: [], tombstones: [] };
+  if (!raw) return { accounts: [], tombstones: [], meta: sanitizeMeta(null) };
   const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
   const accounts = Array.isArray(parsed)
     ? parsed
@@ -139,6 +183,7 @@ function parseSyncPayload(raw) {
   const tombstones = Array.isArray(parsed.tombstones) ? parsed.tombstones : [];
   // Tolerate tombstones embedded in the accounts array too.
   return {
+    meta: sanitizeMeta(parsed.meta),
     accounts: accounts.filter((a) => a && a.id && !a.deleted),
     tombstones: tombstones
       .concat(accounts.filter((a) => a && a.id && a.deleted))
@@ -205,4 +250,6 @@ module.exports = {
   buildSyncPayload,
   parseSyncPayload,
   mergeAccounts,
+  sanitizeMeta,
+  mergeMeta,
 };

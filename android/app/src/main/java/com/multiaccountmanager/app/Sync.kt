@@ -45,7 +45,10 @@ object AccountListSync {
     )
 
     /** Whitelisted sync representation — nothing secret can leak in. */
-    fun buildPayload(accounts: List<Account>, tombstones: List<Tombstone>): JSONObject {
+    fun buildPayload(
+        accounts: List<Account>, tombstones: List<Tombstone>,
+        settings: AppSettings? = null,
+    ): JSONObject {
         val accountArray = JSONArray()
         for (account in accounts) {
             accountArray.put(
@@ -59,6 +62,7 @@ object AccountListSync {
                     .put("category", account.group)
                     .put("color", account.color)
                     .put("icon", account.icon)
+                    .put("avatar", account.avatar)
                     .put("pinned", account.pinned)
                     .put("working", account.working)
                     .put("usagePercent", account.usagePercent ?: JSONObject.NULL)
@@ -71,12 +75,48 @@ object AccountListSync {
         }
         val tombstoneArray = JSONArray()
         tombstones.forEach { tombstoneArray.put(it.toJson()) }
+        val meta = JSONObject()
+            .put("categories", JSONArray(settings?.categories ?: emptyList<String>()))
+            .put("hiddenServices", JSONArray(settings?.hiddenServices ?: emptyList<String>()))
+            .put("hiddenCategories", JSONArray(settings?.hiddenCategories ?: emptyList<String>()))
+            .put("accountOrder", JSONArray(settings?.accountOrder ?: emptyList<String>()))
+            .put("customPresets", JSONArray().apply {
+                settings?.customPresets?.forEach { put(JSONObject()
+                    .put("id", it.id).put("name", it.name)
+                    .put("url", it.url).put("color", it.color)) }
+            })
+            .put("updatedAt", SyncTime.toIso(settings?.metaUpdatedAt ?: 0L))
         return JSONObject()
             .put("version", 1)
+            .put("meta", meta)
             .put("app", "multi-account-manager")
             .put("updatedAt", SyncTime.toIso(System.currentTimeMillis()))
             .put("accounts", accountArray)
             .put("tombstones", tombstoneArray)
+    }
+
+    /** Meta (categories/hidden/custom presets); newer updatedAt wins. */
+    fun parseMeta(raw: String?): AppSettings? {
+        if (raw.isNullOrBlank()) return null
+        val meta = try { JSONObject(raw).optJSONObject("meta") } catch (e: Exception) { null }
+            ?: return null
+        fun list(key: String): List<String> {
+            val arr = meta.optJSONArray(key) ?: return emptyList()
+            return List(arr.length()) { arr.optString(it) }.filter { it.isNotEmpty() }
+        }
+        val presetsArr = meta.optJSONArray("customPresets") ?: JSONArray()
+        return AppSettings(
+            categories = list("categories"),
+            hiddenServices = list("hiddenServices"),
+            hiddenCategories = list("hiddenCategories"),
+            accountOrder = list("accountOrder"),
+            customPresets = List(presetsArr.length()) { i ->
+                val o = presetsArr.optJSONObject(i) ?: JSONObject()
+                CustomPreset(o.optString("id"), o.optString("name"),
+                    o.optString("url"), o.optString("color", "#64748b"))
+            },
+            metaUpdatedAt = SyncTime.parseMillis(meta.opt("updatedAt")),
+        )
     }
 
     fun parsePayload(raw: String?): Pair<List<Account>, List<Tombstone>> {
@@ -119,6 +159,8 @@ object AccountListSync {
                 if (existing != null) {
                     remote.lastUsedAt = existing.lastUsedAt
                     remote.totalUsageMs = existing.totalUsageMs
+                    remote.todayUsageMs = existing.todayUsageMs
+                    remote.usageDay = existing.usageDay
                 }
                 // Older payload without tracker fields: keep local values.
                 // Present-but-null/empty means cleared on the other device.

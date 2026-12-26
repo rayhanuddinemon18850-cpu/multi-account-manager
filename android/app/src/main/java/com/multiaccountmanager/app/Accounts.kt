@@ -5,6 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+data class CustomPreset(val id: String, val name: String, val url: String, val color: String)
+
 data class Preset(val id: String, val name: String, val url: String, val color: Int)
 
 object Presets {
@@ -38,6 +40,8 @@ data class Account(
     var color: String = "",
     /** Custom icon letters (max 2), or "" for initials from name. Synced. */
     var icon: String = "",
+    /** Avatar: "" | emoji | small data:image (96px). Synced. */
+    var avatar: String = "",
     /** Pinned/favorite: shown in the top section. Synced. */
     var pinned: Boolean = false,
     /** Working set: in use now. Only working accounts can enter Ready
@@ -66,6 +70,8 @@ data class Account(
     var lastUsedAt: Long = 0L,
     /** Total time active on THIS device (ms); never synced. */
     var totalUsageMs: Long = 0L,
+    var todayUsageMs: Long = 0L,
+    var usageDay: String = "",
     /** Epoch millis of last add/edit; Firebase sync merge key. */
     var updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -82,6 +88,7 @@ data class Account(
         .put("category", group)
         .put("color", color)
         .put("icon", icon)
+        .put("avatar", avatar)
         .put("pinned", pinned)
         .put("working", working)
         .put("usagePercent", usagePercent ?: JSONObject.NULL)
@@ -91,6 +98,8 @@ data class Account(
         .put("extraUsageNote", extraUsageNote)
         .put("lastUsedAt", lastUsedAt)
         .put("totalUsageMs", totalUsageMs)
+        .put("todayUsageMs", todayUsageMs)
+        .put("usageDay", usageDay)
         .put("updatedAt", updatedAt)
 
     companion object {
@@ -101,6 +110,16 @@ data class Account(
 
         fun sanitizeIcon(value: String): String =
             value.trim().take(2).uppercase()
+
+        fun sanitizeAvatar(value: String): String {
+            val v = value.trim()
+            if (v.isEmpty()) return ""
+            if (v.startsWith("data:image/")) {
+                return if (v.length <= 90000 &&
+                    Regex("^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$").matches(v)) v else ""
+            }
+            return if (v.length <= 16 && !v.any { it in "<>\"' " || it.isWhitespace() }) v else ""
+        }
 
         /** 0-100 clamped, or null when unset/invalid. */
         fun sanitizeUsagePercent(value: Any?): Int? = when (value) {
@@ -121,6 +140,7 @@ data class Account(
             group = json.optString("group").ifEmpty { json.optString("category") },
             color = sanitizeColor(json.optString("color")),
             icon = sanitizeIcon(json.optString("icon")),
+            avatar = sanitizeAvatar(json.optString("avatar")),
             pinned = json.optBoolean("pinned"),
             working = json.optBoolean("working"),
             usagePercent = sanitizeUsagePercent(json.opt("usagePercent")),
@@ -136,6 +156,8 @@ data class Account(
             workingPresent = json.has("working"),
             lastUsedAt = SyncTime.parseMillis(json.opt("lastUsedAt")),
             totalUsageMs = maxOf(0L, json.optLong("totalUsageMs")),
+            todayUsageMs = maxOf(0L, json.optLong("todayUsageMs")),
+            usageDay = json.optString("usageDay"),
             updatedAt = SyncTime.parseMillis(json.opt("updatedAt")),
         )
     }
@@ -173,16 +195,30 @@ data class AppSettings(
     var density: String = "comfortable",
     var fontSize: Int = 15,
     var showEmail: Boolean = true,
+    var categories: List<String> = emptyList(),
+    var hiddenServices: List<String> = emptyList(),
+    var hiddenCategories: List<String> = emptyList(),
+    var customPresets: List<CustomPreset> = emptyList(),
+    var metaUpdatedAt: Long = 0L,
+    var readyFirst: Boolean = true,
+    var accountOrder: List<String> = emptyList(),
     // Auto-update check link (local only, editable in Settings).
     var updateUrl: String = DEFAULT_UPDATE_URL,
 ) {
     fun sanitized(): AppSettings = AppSettings(
         theme = if (theme in listOf("system", "dark", "light")) theme else "system",
         accent = Account.sanitizeColor(accent).ifEmpty { "#7c5cff" },
-        sort = if (sort in listOf("pinned", "name", "recent", "reset", "usage")) sort else "pinned",
+        sort = if (sort in listOf("pinned", "name", "recent", "reset", "usage", "manual")) sort else "pinned",
         density = if (density in listOf("comfortable", "compact")) density else "comfortable",
         fontSize = fontSize.coerceIn(13, 18),
         showEmail = showEmail,
+        categories = categories.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct(),
+        hiddenServices = hiddenServices.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct(),
+        hiddenCategories = hiddenCategories.map { it.trim().take(60) }.filter { it.isNotEmpty() }.distinct(),
+        customPresets = customPresets.filter { it.id.isNotEmpty() && it.name.isNotBlank() }.take(50),
+        metaUpdatedAt = metaUpdatedAt,
+        readyFirst = readyFirst,
+        accountOrder = accountOrder.map { it.trim().take(80) }.filter { it.isNotEmpty() }.distinct(),
         updateUrl = updateUrl.trim().take(500).let {
             when {
                 it.isEmpty() -> DEFAULT_UPDATE_URL
@@ -267,7 +303,28 @@ class AccountStore(context: Context) {
         fontSize = prefs.getInt("set_font_size", 15),
         showEmail = prefs.getBoolean("set_show_email", true),
         updateUrl = prefs.getString("set_update_url", DEFAULT_UPDATE_URL) ?: DEFAULT_UPDATE_URL,
+        categories = parseStringList(prefs.getString("set_categories", null)),
+        hiddenServices = parseStringList(prefs.getString("set_hidden_services", null)),
+        hiddenCategories = parseStringList(prefs.getString("set_hidden_categories", null)),
+        customPresets = parseCustomPresets(prefs.getString("set_custom_presets", null)),
+        metaUpdatedAt = prefs.getLong("set_meta_updated_at", 0L),
+        readyFirst = prefs.getBoolean("set_ready_first", true),
+        accountOrder = parseStringList(prefs.getString("set_account_order", null)),
     ).sanitized()
+
+    private fun parseStringList(raw: String?): List<String> = try {
+        val arr = JSONArray(raw ?: "[]")
+        List(arr.length()) { arr.optString(it) }
+    } catch (e: Exception) { emptyList() }
+
+    private fun parseCustomPresets(raw: String?): List<CustomPreset> = try {
+        val arr = JSONArray(raw ?: "[]")
+        List(arr.length()) { i ->
+            val o = arr.optJSONObject(i) ?: JSONObject()
+            CustomPreset(o.optString("id"), o.optString("name"),
+                o.optString("url"), o.optString("color", "#64748b"))
+        }
+    } catch (e: Exception) { emptyList() }
 
     fun saveSettings(settings: AppSettings) {
         val s = settings.sanitized()
@@ -279,6 +336,17 @@ class AccountStore(context: Context) {
             .putInt("set_font_size", s.fontSize)
             .putBoolean("set_show_email", s.showEmail)
             .putString("set_update_url", s.updateUrl)
+            .putString("set_categories", JSONArray(s.categories).toString())
+            .putString("set_hidden_services", JSONArray(s.hiddenServices).toString())
+            .putString("set_hidden_categories", JSONArray(s.hiddenCategories).toString())
+            .putString("set_custom_presets", JSONArray().apply {
+                s.customPresets.forEach { put(JSONObject()
+                    .put("id", it.id).put("name", it.name)
+                    .put("url", it.url).put("color", it.color)) }
+            }.toString())
+            .putLong("set_meta_updated_at", s.metaUpdatedAt)
+            .putBoolean("set_ready_first", s.readyFirst)
+            .putString("set_account_order", JSONArray(s.accountOrder).toString())
             .apply()
     }
 

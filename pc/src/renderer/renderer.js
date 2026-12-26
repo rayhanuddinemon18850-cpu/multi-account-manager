@@ -6,7 +6,9 @@ const ACCENT_COLORS = ['#7c5cff', '#2563eb', '#0ea5a4', '#16a34a', '#d97706', '#
 const DEFAULT_SETTINGS = {
   theme: 'system', accent: ACCENT_COLORS[0], sort: 'pinned',
   density: 'comfortable', fontSize: 14, sidebarWidth: 300,
-  showEmail: true, collapsedGroups: [], updateUrl: '',
+  showEmail: true, collapsedGroups: [], categories: [], hiddenServices: [],
+  hiddenCategories: [], customPresets: [], metaUpdatedAt: '', readyFirst: true,
+  accountOrder: [], updateUrl: '',
 };
 
 let state = {
@@ -17,13 +19,30 @@ let state = {
 };
 let editingId = null;
 let dialogColor = ''; // '' = service preset color
+let dialogAvatar = ''; // '' | emoji | data:image
+const AVATAR_EMOJIS = ['🤖','🦊','🐼','🦁','🐯','🚀','🎬','🎮','📚','💼','🌍','⭐','🔥','💎','🎯','🧠'];
 
 function settings() {
   return { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
 }
 
+function allPresets() {
+  return [...state.presets, ...(settings().customPresets || [])];
+}
+function visiblePresets() {
+  const hidden = new Set(settings().hiddenServices || []);
+  return allPresets().filter((p) => !hidden.has(p.id));
+}
 function presetById(id) {
-  return state.presets.find((p) => p.id === id) || { name: id, color: '#64748b', url: '' };
+  return allPresets().find((p) => p.id === id) || { name: id, color: '#64748b', url: '' };
+}
+function allCategories() {
+  const names = new Set(settings().categories || []);
+  for (const a of state.accounts) if ((a.group || '').trim()) names.add(a.group.trim());
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+async function saveMeta(partial) {
+  await window.api.updateSettings({ ...partial, metaUpdatedAt: new Date().toISOString() });
 }
 
 function initials(name) {
@@ -99,6 +118,7 @@ function formatUsageTime(ms) {
   const m = totalMin % 60;
   return 'Used ' + (h ? h + 'h ' : '') + m + 'm';
 }
+function todayUsageMs(a){const d=new Date();const k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');return a.usageDay===k?Math.max(0,Number(a.todayUsageMs)||0):0;}
 
 // Non-working accounts stay in their pinned/group sections, dimmed while
 // a working set exists, so the wrong account is not clicked by mistake.
@@ -115,6 +135,14 @@ const USAGE_SEGMENTS = 20;
 // ---- sorting / grouping ----
 function compareAccounts(a, b) {
   const sort = settings().sort;
+  if (sort === 'manual') {
+    const order = settings().accountOrder || [];
+    const ai = order.indexOf(a.id); const bi = order.indexOf(b.id);
+    if (ai !== -1 || bi !== -1) {
+      return (ai === -1 ? 1e9 : ai) - (bi === -1 ? 1e9 : bi);
+    }
+    return a.name.localeCompare(b.name);
+  }
   if (sort === 'reset') {
     const am = Date.parse(a.resetAt || '');
     const bm = Date.parse(b.resetAt || '');
@@ -159,9 +187,17 @@ function renderAccountItem(account, sectionKind) {
       : 'Open ' + account.name;
 
   const dot = document.createElement('div');
-  dot.className = 'account-dot';
+  dot.className = 'account-dot avatar-clickable';
   dot.style.background = account.color || preset.color;
-  dot.textContent = account.icon || initials(account.name);
+  dot.title = 'Change avatar / icon';
+  if (account.avatar && account.avatar.startsWith('data:image/')) {
+    const img = document.createElement('img');
+    img.src = account.avatar; img.alt = ''; img.className = 'avatar-img';
+    dot.appendChild(img);
+  } else {
+    dot.textContent = account.avatar || account.icon || initials(account.name);
+  }
+  dot.addEventListener('click', (e) => { e.stopPropagation(); openAccountDialog(account); });
 
   const meta = document.createElement('div');
   meta.className = 'account-meta';
@@ -228,8 +264,8 @@ function renderAccountItem(account, sectionKind) {
     const subParts = [s.showEmail && account.emailLabel
       ? preset.name + ' - ' + account.emailLabel
       : preset.name];
-    const used = formatUsageTime(account.totalUsageMs);
-    if (used) subParts.push(used);
+    const today = formatUsageTime(todayUsageMs(account));
+    if (today) subParts.push('Today ' + today.replace(/^Used /, ''));
     if (account.usageNote) subParts.push(account.usageNote);
     subEl.textContent = subParts.join(' · ');
     subEl.title = subEl.textContent;
@@ -352,6 +388,26 @@ function renderAccountItem(account, sectionKind) {
     item.append(star);
   }
   item.append(actions);
+  item.draggable = true;
+  item.dataset.accountId = account.id;
+  item.addEventListener('dragstart', (e) => {
+    e.dataTransfer.setData('text/plain', account.id);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  item.addEventListener('dragover', (e) => { e.preventDefault(); item.classList.add('drag-over'); });
+  item.addEventListener('dragleave', () => item.classList.remove('drag-over'));
+  item.addEventListener('drop', async (e) => {
+    e.preventDefault(); item.classList.remove('drag-over');
+    const draggedId = e.dataTransfer.getData('text/plain');
+    if (!draggedId || draggedId === account.id) return;
+    const ids = state.accounts.map((a) => a.id);
+    const order = [...(settings().accountOrder || []).filter((id) => ids.includes(id)),
+      ...ids.filter((id) => !(settings().accountOrder || []).includes(id))];
+    order.splice(order.indexOf(draggedId), 1);
+    order.splice(order.indexOf(account.id), 0, draggedId);
+    await window.api.updateSettings({ sort: 'manual' });
+    await saveMeta({ accountOrder: order });
+  });
   item.addEventListener('click', () => window.api.activateAccount(account.id));
   return item;
 }
@@ -369,7 +425,7 @@ function render() {
   allOpt.value = 'all';
   allOpt.textContent = 'All services';
   filter.appendChild(allOpt);
-  for (const preset of state.presets) {
+  for (const preset of visiblePresets()) {
     if (preset.id === 'custom') continue;
     const opt = document.createElement('option');
     opt.value = preset.id;
@@ -407,7 +463,7 @@ function render() {
   const s = settings();
   const collapsed = new Set(s.collapsedGroups || []);
   const sections = [];
-  const ready = visible.filter(isReady)
+  const ready = (s.readyFirst === false ? [] : visible.filter(isReady))
     .sort((a, b) => Date.parse(a.resetAt) - Date.parse(b.resetAt)
       || a.name.localeCompare(b.name));
   if (ready.length) {
@@ -434,6 +490,13 @@ function render() {
     if (!byGroup.has(group)) byGroup.set(group, []);
     byGroup.get(group).push(account);
   }
+  if (!query) {
+    const hiddenCats = new Set(s.hiddenCategories || []);
+    for (const cat of allCategories()) {
+      if (!byGroup.has(cat) && !hiddenCats.has(cat)) byGroup.set(cat, []);
+    }
+    for (const cat of hiddenCats) byGroup.delete(cat);
+  }
   const groupNames = [...byGroup.keys()].sort((x, y) =>
     (x === '' ? 1 : 0) - (y === '' ? 1 : 0) || x.localeCompare(y));
   for (const group of groupNames) {
@@ -458,6 +521,26 @@ function render() {
     count.className = 'group-count';
     count.textContent = '(' + section.accounts.length + ')';
     header.append(arrow, title, count);
+    if (section.key && !section.key.startsWith('__')) {
+      const mk = (label, titleText, fn) => {
+        const b = document.createElement('span');
+        b.className = 'group-action'; b.textContent = label; b.title = titleText;
+        b.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+        header.appendChild(b);
+      };
+      mk('✎', 'Rename category', async () => {
+        const name = await promptText('Rename category', 'New name', section.key);
+        if (name && name !== section.key) await window.api.renameCategory(section.key, name);
+      });
+      mk('👁', 'Hide category', async () => {
+        await saveMeta({ hiddenCategories: [...new Set([...(settings().hiddenCategories || []), section.key])] });
+      });
+      mk('🗑', 'Delete category (accounts stay, ungrouped)', async () => {
+        if (await promptText('Delete category?', 'Type DELETE to confirm — accounts stay', '') === 'DELETE') {
+          await window.api.deleteCategory(section.key);
+        }
+      });
+    }
     header.addEventListener('click', () => {
       const next = new Set(settings().collapsedGroups || []);
       if (next.has(section.key)) next.delete(section.key); else next.add(section.key);
@@ -497,6 +580,7 @@ function render() {
   $('firebaseSyncBtn').classList.toggle('hidden', !fb.loggedIn);
   $('firebaseLogoutBtn').classList.toggle('hidden', !fb.loggedIn);
   $('firebaseVerifyBtn').classList.toggle('hidden', !fb.loggedIn || fb.emailVerified);
+  $('spamHint').classList.toggle('hidden', !fb.loggedIn || fb.emailVerified);
   $('firebaseCheckVerifyBtn').classList.toggle('hidden', !fb.loggedIn || fb.emailVerified);
 
 
@@ -542,7 +626,9 @@ function renderSwatches(rowId, colors, selected, includeDefault, onPick) {
 function fillServiceOptions(selectedId) {
   const select = $('fService');
   select.innerHTML = '';
-  for (const preset of state.presets) {
+  const list = visiblePresets();
+  if (selectedId && !list.some((x) => x.id === selectedId)) list.push(presetById(selectedId));
+  for (const preset of list) {
     const opt = document.createElement('option');
     opt.value = preset.id;
     opt.textContent = preset.name;
@@ -565,7 +651,9 @@ function openAccountDialog(account) {
   fillServiceOptions(account ? account.service : 'Muse');
   $('fName').value = account ? account.name : '';
   $('fEmail').value = account ? account.emailLabel : '';
-  $('fGroup').value = account ? (account.group || '') : '';
+  fillCategoryOptions(account ? (account.group || '') : '');
+  dialogAvatar = account ? (account.avatar || '') : '';
+  renderAvatarPicker();
   dialogColor = account ? (account.color || '') : '';
   renderDialogColor();
   $('fIcon').value = account ? (account.icon || '') : '';
@@ -576,13 +664,7 @@ function openAccountDialog(account) {
   $('fUsageNote').value = account ? (account.usageNote || '') : '';
   $('fExtraUsagePercent').value = account && account.extraUsagePercent != null ? account.extraUsagePercent : '';
   $('fExtraUsageNote').value = account ? (account.extraUsageNote || '') : '';
-  const groupOptions = $('groupOptions');
-  groupOptions.innerHTML = '';
-  for (const g of [...new Set(state.accounts.map((a) => (a.group || '').trim()).filter(Boolean))]) {
-    const opt = document.createElement('option');
-    opt.value = g;
-    groupOptions.appendChild(opt);
-  }
+
   $('fUrl').value = account ? account.startUrl : presetById($('fService').value).url;
   $('accountDialog').classList.remove('hidden');
   window.api.setDialogOpen(true);
@@ -617,9 +699,10 @@ $('dialogSave').addEventListener('click', async () => {
     service: $('fService').value,
     emailLabel: $('fEmail').value,
     startUrl: $('fUrl').value,
-    group: $('fGroup').value,
+    group: $('fGroupSelect').value === '__new' ? $('fGroup').value.trim() : $('fGroupSelect').value,
     color: dialogColor,
     icon: $('fIcon').value,
+    avatar: dialogAvatar,
     pinned: $('fPinned').checked,
     working: $('fWorking').checked,
     usagePercent: $('fUsagePercent').value === '' ? null : Number($('fUsagePercent').value),
@@ -629,6 +712,10 @@ $('dialogSave').addEventListener('click', async () => {
     extraUsageNote: $('fExtraUsageNote').value,
   };
   try {
+    if (input.group && !allCategories().includes(input.group)) {
+      await saveMeta({ categories: [...allCategories(), input.group],
+        hiddenCategories: (settings().hiddenCategories || []).filter((c) => c !== input.group) });
+    }
     if (editingId) {
       await window.api.updateAccount(editingId, input);
     } else {
@@ -643,6 +730,92 @@ $('dialogSave').addEventListener('click', async () => {
   }
 });
 
+
+// ---- category select + avatar picker + prompt ----
+function fillCategoryOptions(selected) {
+  const select = $('fGroupSelect');
+  select.innerHTML = '';
+  const add = (value, label) => {
+    const o = document.createElement('option'); o.value = value; o.textContent = label;
+    select.appendChild(o);
+  };
+  add('', 'No category');
+  for (const cat of allCategories()) add(cat, cat);
+  add('__new', '+ New category…');
+  select.value = selected && allCategories().includes(selected) ? selected : '';
+  $('fGroup').value = '';
+  $('fGroupNewRow').classList.add('hidden');
+}
+$('fGroupSelect').addEventListener('change', () => {
+  const isNew = $('fGroupSelect').value === '__new';
+  $('fGroupNewRow').classList.toggle('hidden', !isNew);
+  if (isNew) $('fGroup').focus();
+});
+function renderAvatarPicker() {
+  const preview = $('fAvatarPreview');
+  preview.style.background = dialogColor || '#64748b';
+  preview.innerHTML = '';
+  if (dialogAvatar.startsWith('data:image/')) {
+    const img = document.createElement('img');
+    img.src = dialogAvatar; img.className = 'avatar-img'; preview.appendChild(img);
+  } else {
+    preview.textContent = dialogAvatar || ($('fIcon').value || initials($('fName').value || '?'));
+  }
+  const row = $('fEmojiRow');
+  row.innerHTML = '';
+  for (const emoji of AVATAR_EMOJIS) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'emoji-btn' + (dialogAvatar === emoji ? ' selected' : '');
+    b.textContent = emoji; b.title = 'Use ' + emoji + ' avatar';
+    b.addEventListener('click', () => { dialogAvatar = emoji; renderAvatarPicker(); });
+    row.appendChild(b);
+  }
+}
+$('fAvatarClear').addEventListener('click', () => { dialogAvatar = ''; renderAvatarPicker(); });
+$('fAvatarUpload').addEventListener('click', () => $('fAvatarFile').click());
+$('fAvatarFile').addEventListener('change', () => {
+  const file = $('fAvatarFile').files[0];
+  if (!file) return;
+  const img = new Image();
+  img.onload = () => {
+    // Resize to 96x96 center-crop JPEG so the avatar stays small to sync.
+    const canvas = document.createElement('canvas');
+    canvas.width = 96; canvas.height = 96;
+    const side = Math.min(img.width, img.height);
+    canvas.getContext('2d').drawImage(img,
+      (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 96, 96);
+    dialogAvatar = canvas.toDataURL('image/jpeg', 0.82);
+    URL.revokeObjectURL(img.src);
+    renderAvatarPicker();
+  };
+  img.src = URL.createObjectURL(file);
+  $('fAvatarFile').value = '';
+});
+let promptResolve = null;
+function promptText(title, label, initial) {
+  $('promptTitle').textContent = title;
+  $('promptLabel').textContent = label;
+  $('promptInput').value = initial || '';
+  $('promptDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
+  $('promptInput').focus();
+  return new Promise((resolve) => { promptResolve = resolve; });
+}
+function closePrompt(value) {
+  $('promptDialog').classList.add('hidden');
+  window.api.setDialogOpen(false);
+  if (promptResolve) promptResolve(value);
+  promptResolve = null;
+}
+$('promptCancel').addEventListener('click', () => closePrompt(null));
+$('promptOk').addEventListener('click', () => closePrompt($('promptInput').value.trim()));
+$('addCategoryBtn').addEventListener('click', async () => {
+  const name = await promptText('Add category', 'Category name', '');
+  if (!name) return;
+  await saveMeta({ categories: [...new Set([...allCategories(), name])],
+    hiddenCategories: (settings().hiddenCategories || []).filter((c) => c !== name) });
+});
+
 // ---- settings dialog (changes apply + save immediately) ----
 function fillSettingsDialog() {
   const s = settings();
@@ -654,13 +827,80 @@ function fillSettingsDialog() {
   $('sSidebarWidth').value = s.sidebarWidth;
   $('sSidebarVal').textContent = s.sidebarWidth;
   $('sShowEmail').checked = s.showEmail;
+  $('sReadyFirst').checked = s.readyFirst !== false;
   $('sUpdateUrl').value = s.updateUrl || '';
   $('sAppVersion').textContent = state.appVersion || '';
   renderSwatches('sAccentRow', ACCENT_COLORS, s.accent, false, async (color) => {
     await window.api.updateSettings({ accent: color });
     fillSettingsDialog();
   });
+  renderPresetList();
 }
+// Built-in presets are never deleted, only hidden/shown; custom
+// presets can be deleted. Hidden list + custom presets sync (meta).
+function renderPresetList() {
+  const list = $('sPresetList');
+  list.innerHTML = '';
+  const hidden = new Set(settings().hiddenServices || []);
+  const customIds = new Set((settings().customPresets || []).map((x) => x.id));
+  for (const preset of allPresets()) {
+    const row = document.createElement('div');
+    row.className = 'preset-row';
+    const name = document.createElement('span');
+    name.textContent = preset.name + (customIds.has(preset.id) ? ' (custom)' : '');
+    name.className = 'preset-name' + (hidden.has(preset.id) ? ' preset-hidden' : '');
+    row.appendChild(name);
+    const toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'ghost';
+    toggle.textContent = hidden.has(preset.id) ? 'Show' : 'Hide';
+    toggle.addEventListener('click', async () => {
+      const next = new Set(settings().hiddenServices || []);
+      if (next.has(preset.id)) next.delete(preset.id); else next.add(preset.id);
+      await saveMeta({ hiddenServices: [...next] });
+      renderPresetList();
+    });
+    row.appendChild(toggle);
+    if (customIds.has(preset.id)) {
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'ghost'; del.textContent = 'Delete';
+      del.addEventListener('click', async () => {
+        await saveMeta({
+          customPresets: (settings().customPresets || []).filter((x) => x.id !== preset.id),
+          hiddenServices: (settings().hiddenServices || []).filter((x) => x !== preset.id),
+        });
+        renderPresetList();
+      });
+      row.appendChild(del);
+    }
+    list.appendChild(row);
+  }
+  // Hidden categories can be shown again here too.
+  for (const cat of settings().hiddenCategories || []) {
+    const row = document.createElement('div');
+    row.className = 'preset-row';
+    const name = document.createElement('span');
+    name.textContent = 'Category: ' + cat;
+    name.className = 'preset-name preset-hidden';
+    const show = document.createElement('button');
+    show.type = 'button'; show.className = 'ghost'; show.textContent = 'Show';
+    show.addEventListener('click', async () => {
+      await saveMeta({ hiddenCategories:
+        (settings().hiddenCategories || []).filter((c) => c !== cat) });
+      renderPresetList();
+    });
+    row.append(name, show);
+    list.appendChild(row);
+  }
+}
+$('sAddPresetBtn').addEventListener('click', async () => {
+  const name = await promptText('Add custom preset', 'Preset name (e.g. ChatGPT)', '');
+  if (!name) return;
+  const url = await promptText('Add custom preset', 'Start URL (https://…)', 'https://');
+  if (!url || !/^https?:\/\//i.test(url)) return;
+  const preset = { id: 'custom-' + Date.now().toString(36), name, url, color: '#64748b' };
+  await saveMeta({ customPresets: [...(settings().customPresets || []), preset] });
+  renderPresetList();
+});
 function openSettingsDialog() {
   fillSettingsDialog();
   $('settingsDialog').classList.remove('hidden');
@@ -839,6 +1079,26 @@ function openLimitResets() {
   window.api.setDialogOpen(true);
 }
 $('limitResetsBtn').addEventListener('click', openLimitResets);
+$('sReadyFirst').addEventListener('change', async () => {
+  await window.api.updateSettings({ readyFirst: $('sReadyFirst').checked });
+});
+$('statusBtn').addEventListener('click', async () => {
+  const now = Date.now();
+  const lines = state.accounts.map((a) => {
+    const reset = a.resetAt ? Date.parse(a.resetAt) : NaN;
+    const status = a.working
+      ? (!Number.isNaN(reset) && reset <= now ? '▶ Ready'
+        : '● Working' + (!Number.isNaN(reset)
+          ? ' · reset ' + new Date(reset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''))
+      : '○ Idle';
+    return a.name + ' — ' + status
+      + (a.usagePercent != null ? ' · ' + a.usagePercent + '%' : '')
+      + (formatUsageTime(todayUsageMs(a)) ? ' · Today ' + formatUsageTime(todayUsageMs(a)).replace(/^Used /,'') : '')
+      + ((a.group || '') ? ' · ' + a.group : '');
+  });
+  await promptText('Status overview (' + state.accounts.length + ' accounts)',
+    lines.join('\n') || 'No accounts yet', '');
+});
 $('limitResetsClose').addEventListener('click', () => {
   $('limitResetsDialog').classList.add('hidden');
   window.api.setDialogOpen(false);
@@ -938,6 +1198,16 @@ $('updateInstallBtn').addEventListener('click', async () => {
   $('updateInstallBtn').disabled = true;
   try { await window.api.installUpdate(); }
   catch (_) { $('updateInstallBtn').disabled = false; /* message via onUpdate */ }
+});
+$('exportBackupBtn').addEventListener('click', async () => {
+  try { const r = await window.api.exportBackup();
+    $('backupStatus').textContent = r.ok ? 'Backup saved: ' + r.count + ' accounts.' : ''; }
+  catch (e) { $('backupStatus').textContent = 'Export failed: ' + e.message; }
+});
+$('importBackupBtn').addEventListener('click', async () => {
+  try { const r = await window.api.importBackup();
+    $('backupStatus').textContent = r.ok ? 'Imported: ' + r.after + ' accounts now (merge, nothing replaced). Sign in again on this device.' : ''; }
+  catch (e) { $('backupStatus').textContent = 'Import failed: ' + e.message; }
 });
 $('updateCheckBtn').addEventListener('click', async () => {
   $('updateCheckBtn').disabled = true;

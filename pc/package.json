@@ -7,7 +7,9 @@
     },
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!src/**/*.map",
+      "!**/test/**"
     ],
     "nsis": {
       "allowToChangeInstallationDirectory": true,
@@ -21,12 +23,29 @@
     "productName": "Multi Account Manager",
     "win": {
       "target": [
-        "nsis",
-        "portable"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
       ],
       "icon": "build/icon.ico"
     },
-    "icon": "build/icon.png"
+    "icon": "build/icon.png",
+    "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "en-US"
+    ],
+    "removePackageScripts": true,
+    "removePackageKeywords": true
   },
   "description": "Multi-login browser: each account keeps its own isolated, persistent logged-in session.",
   "devDependencies": {
@@ -44,5 +63,5 @@
     "test": "electron --no-sandbox test/isolation-test.js",
     "test:sync": "node test/sync-test.js"
   },
-  "version": "1.1.5"
+  "version": "1.1.7"
 }

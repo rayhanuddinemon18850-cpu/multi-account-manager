@@ -44,6 +44,7 @@
         </div>
       </div>
       <button id="addBtn" class="primary wide add-btn">+ Add account</button>
+      <button id="addCategoryBtn" class="ghost wide">+ Category</button>
       <div class="sync-line">
         <span class="sync-cloud" title="Account sync (Firebase)">&#9729;</span>
         <span id="firebaseStatus" class="sync-status">Not synced</span>
@@ -54,8 +55,10 @@
       <div class="sync-verify">
         <button id="firebaseVerifyBtn" class="text-link hidden">Resend verification</button>
         <button id="firebaseCheckVerifyBtn" class="text-link hidden">Check verification</button>
+        <span id="spamHint" class="spam-hint hidden">No email? Check your Spam folder.</span>
       </div>
       <div class="footer-icons">
+        <button id="statusBtn" title="Status overview"><span>&#128202;</span>Status</button>
         <button id="limitResetsBtn" title="Limit resets"><span>&#9200;</span>Resets</button>
         <button id="settingsBtn" title="Settings"><span>&#9881;</span>Settings</button>
         <button id="pinBtn" title="PIN lock settings"><span>&#128274;</span>PIN</button>
@@ -100,9 +103,11 @@
       <label>Email label (just a label, no password)
         <input id="fEmail" type="text" placeholder="e.g. name@example.com" autocomplete="off" />
       </label>
-      <label>Group / category (your own, optional)
-        <input id="fGroup" type="text" list="groupOptions" placeholder="e.g. Geo Thinks Claude" autocomplete="off" />
-        <datalist id="groupOptions"></datalist>
+      <label>Category
+        <select id="fGroupSelect"></select>
+      </label>
+      <label id="fGroupNewRow" class="hidden">New category name
+        <input id="fGroup" type="text" placeholder="e.g. Geo Thinks Claude" autocomplete="off" />
       </label>
       <label>Icon color
         <span class="swatch-row" id="fColorRow"></span>
@@ -110,6 +115,16 @@
       <label>Icon letters (optional, max 2 — blank = initials from name)
         <input id="fIcon" type="text" maxlength="2" placeholder="e.g. GA" autocomplete="off" />
       </label>
+      <label>Avatar (emoji or photo — syncs with the account list)</label>
+      <div class="avatar-row">
+        <span id="fAvatarPreview" class="account-dot avatar-preview"></span>
+        <span id="fEmojiRow" class="emoji-row"></span>
+      </div>
+      <div class="avatar-row">
+        <button id="fAvatarUpload" type="button" class="ghost">Upload photo</button>
+        <button id="fAvatarClear" type="button" class="ghost">No avatar</button>
+        <input id="fAvatarFile" type="file" accept="image/*" hidden />
+      </div>
       <label class="check-row">
         <input id="fPinned" type="checkbox" /> Pin to top (favorite)
       </label>
@@ -163,6 +178,7 @@
           <option value="recent">Recently used</option>
           <option value="reset">Reset soonest</option>
           <option value="usage">Usage lowest</option>
+          <option value="manual">Manual (drag to reorder)</option>
         </select>
       </label>
       <label>List density
@@ -180,6 +196,20 @@
       <label class="check-row">
         <input id="sShowEmail" type="checkbox" /> Show email label in list
       </label>
+      <label class="check-row">
+        <input id="sReadyFirst" type="checkbox" /> Ready accounts sorted to top
+      </label>
+      <label>Services / presets (hide ones you don't use; add your own)</label>
+      <div id="sPresetList" class="preset-list"></div>
+      <div class="avatar-row">
+        <button id="sAddPresetBtn" type="button" class="ghost">+ Add custom preset</button>
+      </div>
+      <label>Account list backup (no passwords or logins in the file)</label>
+      <div class="avatar-row">
+        <button id="exportBackupBtn" type="button" class="ghost">Export backup</button>
+        <button id="importBackupBtn" type="button" class="ghost">Import backup</button>
+      </div>
+      <p class="muted" id="backupStatus"></p>
       <label>Update URL (where the app checks for new versions)
         <input id="sUpdateUrl" type="url" autocomplete="off" spellcheck="false" />
       </label>
@@ -282,5 +312,17 @@
   </div>
 
   <script src="renderer.js"></script>
+  <div id="promptDialog" class="overlay hidden">
+    <div class="dialog">
+      <h2 id="promptTitle">Category</h2>
+      <label><span id="promptLabel">Name</span>
+        <input id="promptInput" type="text" autocomplete="off" />
+      </label>
+      <div class="dialog-actions">
+        <button id="promptCancel" class="ghost">Cancel</button>
+        <button id="promptOk" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>
