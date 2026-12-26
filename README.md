@@ -202,7 +202,8 @@ badge next to the name; tap **○ Work** / **Stop** on the card to toggle.
 
 **Limit resets** (sidebar / account list button) lists every account
 with a usage limit reset time, soonest first, with usage % and a live
-countdown. **Per-account usage time** ("Used 2h 15m" on the card)
+countdown. **Per-account usage time** ("Today 2h 15m" on the card, local day;
+  total kept too)
 tracks how long each account was active on that device; it is local
 only and never syncs. Account **color** and **pin/favorite** (★) are
 set in Add/Edit (PC also has a ☆/★ button on each card; Android:
@@ -211,6 +212,15 @@ long-press → Pin to top) and sync with the list.
 **Keyboard shortcuts** (PC, and Android with a hardware keyboard):
 **Ctrl+1…Ctrl+9** jumps to the Nth account in list order,
 **Ctrl+Tab** / **Ctrl+Shift+Tab** cycles to the next/previous account.
+
+## Backup export / import
+
+Settings → **Export backup** saves the account list (names, groups,
+colors, tracker, categories/presets) as a JSON file; **Import backup**
+merges a backup file back in (newer copy wins, nothing is replaced
+wholesale). Passwords and logged-in sessions are never in the file —
+sign in again on the new device. Works on PC and Android, and a backup
+from one imports on the other.
 
 ## Updates (auto-update check)
 
