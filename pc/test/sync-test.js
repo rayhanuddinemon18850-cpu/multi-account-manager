@@ -44,7 +44,7 @@ const payloadText = JSON.stringify(payload);
 assert.ok(!/password|cookie|session|should-not-sync|lastUsedAt/i.test(payloadText));
 assert.deepStrictEqual(
   Object.keys(payload.accounts[0]).sort(),
-  ['category', 'color', 'emailLabel', 'extraUsageNote', 'extraUsagePercent', 'group', 'icon', 'id', 'name', 'pinned', 'resetAt', 'service', 'updatedAt', 'url', 'usageNote', 'usagePercent', 'working']);
+  ['avatar', 'category', 'color', 'emailLabel', 'extraUsageNote', 'extraUsagePercent', 'group', 'icon', 'id', 'name', 'pinned', 'resetAt', 'service', 'updatedAt', 'url', 'usageNote', 'usagePercent', 'working']);
 assert.strictEqual(payload.accounts[0].url, 'https://claude.ai');
 assert.strictEqual(payload.accounts[0].color, '#dc2626');
 assert.strictEqual(payload.accounts[0].icon, 'GA');
