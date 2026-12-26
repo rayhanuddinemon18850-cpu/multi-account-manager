@@ -6,11 +6,10 @@
 // account stays logged in independently and switching accounts never
 // logs another account out. No passwords are stored by the app.
 
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, nativeTheme, safeStorage } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, nativeTheme, safeStorage } = require('electron');
 const path = require('path');
 const { Store } = require('./store');
 const { PRESETS } = require('./presets');
-const { syncWithFolder } = require('./sync');
 const { checkForUpdate, downloadFile } = require('./update');
 const { FirebaseSync } = require('./firebase');
 
@@ -30,6 +29,7 @@ let pendingUpdate = null; // { latestVersion, downloadUrl, fileName } when newer
 let updateBusy = false;
 let firebase = null; // FirebaseSync (account-list sync, optional login)
 let firebaseTimer = null;
+let activeSince = 0; // when the active account view started (usage time)
 // id -> { view, url, title, canGoBack, canGoForward, loading }
 const accountViews = new Map();
 
@@ -72,7 +72,6 @@ function sendState() {
     hasPin: store.hasPin(),
     accounts: store.listAccounts(),
     settings: store.getSettings(),
-    sync: store.getSyncState(),
     firebase: firebase ? firebase.state() : { configured: false, loggedIn: false, email: '', lastSyncAt: '', lastError: '', syncing: false },
     presets: PRESETS,
     appVersion: app.getVersion(),
@@ -114,6 +113,9 @@ function ensureView(account) {
   view.setVisible(false);
 
   const wc = view.webContents;
+  wc.on('before-input-event', (event, input) => {
+    if (handleShortcut(input)) event.preventDefault();
+  });
   const refreshNav = () => {
     entry.url = wc.getURL() || entry.url;
     entry.canGoBack = wc.navigationHistory ? wc.navigationHistory.canGoBack() : wc.canGoBack();
@@ -161,6 +163,7 @@ function ensureView(account) {
 }
 
 function destroyView(accountId) {
+  if (activeAccountId === accountId) { flushUsageTime(); activeSince = 0; }
   const entry = accountViews.get(accountId);
   if (!entry) return;
   try { mainWindow.contentView.removeChildView(entry.view); } catch (_) {}
@@ -169,36 +172,63 @@ function destroyView(accountId) {
   if (activeAccountId === accountId) activeAccountId = null;
 }
 
+// Per-account usage time on this device (local only, never synced):
+// accumulate whenever the active account changes, locks, or closes.
+function flushUsageTime() {
+  if (activeAccountId && activeSince) {
+    store.addUsageTime(activeAccountId, Date.now() - activeSince);
+  }
+  activeSince = activeAccountId ? Date.now() : 0;
+}
+
+function activateAccount(id) {
+  const account = store.getAccount(id);
+  if (!account) throw new Error('Account not found.');
+  if (activeAccountId !== id) flushUsageTime();
+  ensureView(account);
+  activeAccountId = id;
+  activeSince = Date.now();
+  store.touchAccount(id); // local last-used for "recent" sort; not synced
+  layoutActiveView();
+  sendState();
+}
+
+// Ctrl+1..9 jumps to the Nth account in list order, Ctrl+Tab /
+// Ctrl+Shift+Tab cycles. Works in the sidebar and inside account pages
+// (before-input-event on each account view).
+function handleShortcut(input) {
+  if (!unlocked || dialogOpen || input.type !== 'keyDown') return false;
+  if (!input.control || input.alt || input.meta) return false;
+  const accounts = store.listAccounts();
+  if (!accounts.length) return false;
+  let target = null;
+  if (/^[1-9]$/.test(input.key)) {
+    target = accounts[Number(input.key) - 1] || null;
+  } else if (input.key === 'Tab') {
+    const idx = accounts.findIndex((a) => a.id === activeAccountId);
+    const step = input.shift ? -1 : 1;
+    target = accounts[(idx + step + accounts.length) % accounts.length];
+  }
+  if (!target) return false;
+  activateAccount(target.id);
+  return true;
+}
+
 function requireUnlocked() {
   if (!unlocked) throw new Error('App is locked.');
 }
 
-// Drive-folder sync: account list only (see sync.js). Never throws into
-// add/edit/delete — a missing/unmounted Drive folder records an error in
-// the sidebar instead of blocking local work.
+// After any local change, schedule a Firebase sync (no-op logged out).
 function autoSync() {
   scheduleFirebaseSync();
-  const { folder } = store.getSyncState();
-  if (!folder) return null;
-  try {
-    const result = syncWithFolder(store, folder);
-    for (const id of result.removedIds) destroyView(id);
-    if (activeAccountId && !store.getAccount(activeAccountId)) activeAccountId = null;
-    store.setSyncResult({ lastSyncAt: result.syncedAt, lastSyncError: '' });
-    layoutActiveView();
-    return result;
-  } catch (err) {
-    store.setSyncResult({ lastSyncError: String(err.message || err) });
-    return null;
-  }
 }
 
 
 // ---- Firebase account sync (optional) ----------------------------------
 // Email/password login; account LIST syncs to Firestore users/{uid}
-// with the same merge as Drive sync. Logged out / unconfigured /
+// with the payload/merge in sync.js. Logged out / unconfigured /
 // offline all mean local-only: failures land in the sidebar status,
-// never block local work. Drive-folder sync remains as an alternative.
+// never block local work.
 async function runFirebaseSync() {
   if (!firebase || !firebase.configured || !firebase.loggedIn || !unlocked) return null;
   try {
@@ -337,6 +367,7 @@ function registerIpc() {
 
   ipcMain.handle('app:lock', () => {
     if (store.hasPin()) {
+      flushUsageTime(); activeSince = 0;
       unlocked = false;
       layoutActiveView();
       sendState();
@@ -376,13 +407,7 @@ function registerIpc() {
 
   ipcMain.handle('accounts:activate', (_e, id) => {
     requireUnlocked();
-    const account = store.getAccount(id);
-    if (!account) throw new Error('Account not found.');
-    ensureView(account);
-    activeAccountId = id;
-    store.touchAccount(id); // local last-used for "recent" sort; not synced
-    layoutActiveView();
-    sendState();
+    activateAccount(id);
     return { ok: true };
   });
 
@@ -399,47 +424,8 @@ function registerIpc() {
     // accounts' partitions are untouched.
     ensureView(account);
     activeAccountId = id;
+    activeSince = Date.now();
     layoutActiveView();
-    sendState();
-    return { ok: true };
-  });
-
-  // Pick the Google Drive synced folder (separate folder for this app).
-  // No OAuth/client secret: Drive for Desktop does the actual syncing.
-  ipcMain.handle('sync:chooseFolder', async () => {
-    requireUnlocked();
-    dialogOpen = true;
-    layoutActiveView();
-    try {
-      const result = await dialog.showOpenDialog(mainWindow, {
-        title: 'Choose Google Drive sync folder for Multi Account Manager',
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
-      store.setSyncFolder(result.filePaths[0]);
-      const synced = autoSync();
-      sendState();
-      return { ok: Boolean(synced), folder: result.filePaths[0], sync: store.getSyncState() };
-    } finally {
-      dialogOpen = false;
-      layoutActiveView();
-    }
-  });
-
-  ipcMain.handle('sync:now', () => {
-    requireUnlocked();
-    const { folder } = store.getSyncState();
-    if (!folder) throw new Error('Choose a Google Drive sync folder first.');
-    const result = autoSync();
-    sendState();
-    if (!result) throw new Error(store.getSyncState().lastSyncError || 'Sync failed.');
-    return { ok: true, ...result, sync: store.getSyncState() };
-  });
-
-  ipcMain.handle('sync:clearFolder', () => {
-    requireUnlocked();
-    store.setSyncFolder('');
-    store.setSyncResult({ lastSyncError: '' });
     sendState();
     return { ok: true };
   });
@@ -456,6 +442,25 @@ function registerIpc() {
     requireUnlocked();
     const state = await firebase.login(email, password);
     await runFirebaseSync();
+    sendState();
+    return state;
+  });
+
+  ipcMain.handle('firebase:resetPassword', async (_e, email) => {
+    requireUnlocked();
+    return firebase.sendPasswordReset(email);
+  });
+
+  ipcMain.handle('firebase:resendVerification', async () => {
+    requireUnlocked();
+    const state = await firebase.sendEmailVerification();
+    sendState();
+    return state;
+  });
+
+  ipcMain.handle('firebase:checkVerification', async () => {
+    requireUnlocked();
+    const state = await firebase.refreshEmailVerified();
     sendState();
     return state;
   });
@@ -564,7 +569,11 @@ function createWindow() {
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('resize', layoutActiveView);
   mainWindow.webContents.on('did-finish-load', sendState);
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (handleShortcut(input)) event.preventDefault();
+  });
   mainWindow.on('closed', () => {
+    flushUsageTime(); activeSince = 0;
     mainWindow = null;
     accountViews.clear();
   });

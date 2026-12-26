@@ -5,12 +5,12 @@
 //     Secure Token REST for refresh-token exchange.
 //   - Data: Firestore REST, one document per user: users/{uid}.
 //     The document holds the SAME whitelisted account-list payload the
-//     Drive-folder sync uses (see sync.js buildSyncPayload), stored as
+//     account-list sync uses (see sync.js buildSyncPayload), stored as
 //     a JSON string field. Passwords, session cookies and browser
 //     storage NEVER leave the device; each device signs in to each
 //     service separately. The Firebase password itself is only sent to
 //     Google's auth endpoint and is never stored anywhere in the app.
-//   - Merge: identical rule to Drive sync (per id, newer updatedAt
+//   - Merge: per sync.js mergeAccounts (per id, newer updatedAt
 //     wins, deletions travel as tombstones) via sync.js mergeAccounts.
 //
 // Only the refresh token is persisted (firebase-auth.json in userData),
@@ -77,7 +77,7 @@ class FirebaseSync {
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
     this.encrypt = options.encrypt || null;
     this.decrypt = options.decrypt || null;
-    this.auth = null; // { uid, email, refreshToken }
+    this.auth = null; // { uid, email, refreshToken, emailVerified }
     this.idToken = null;
     this.idTokenExpiresAt = 0;
     this.lastSyncAt = '';
@@ -99,6 +99,7 @@ class FirebaseSync {
       configured: this.configured,
       loggedIn: this.loggedIn,
       email: this.loggedIn ? this.auth.email : '',
+      emailVerified: Boolean(this.loggedIn && this.auth.emailVerified),
       lastSyncAt: this.lastSyncAt,
       lastError: this.lastError,
       syncing: this.syncing,
@@ -121,7 +122,7 @@ class FirebaseSync {
         refreshToken = parsed.refreshToken;
       }
       if (refreshToken) {
-        this.auth = { uid: String(parsed.uid), email: String(parsed.email || ''), refreshToken };
+        this.auth = { uid: String(parsed.uid), email: String(parsed.email || ''), refreshToken, emailVerified: Boolean(parsed.emailVerified) };
       }
     } catch (_) {
       // No saved login (or unreadable): start logged out, local-only.
@@ -131,7 +132,7 @@ class FirebaseSync {
 
   saveAuth() {
     fs.mkdirSync(this.dir, { recursive: true });
-    const data = { uid: this.auth.uid, email: this.auth.email };
+    const data = { uid: this.auth.uid, email: this.auth.email, emailVerified: Boolean(this.auth.emailVerified) };
     if (this.encrypt) data.refreshTokenEnc = this.encrypt(this.auth.refreshToken);
     else data.refreshToken = this.auth.refreshToken;
     const tmp = this.authFilePath() + '.tmp';
@@ -206,10 +207,71 @@ class FirebaseSync {
       uid: String(body.localId),
       email: String(body.email || cleanEmail),
       refreshToken: String(body.refreshToken || ''),
+      emailVerified: false,
     };
     this.idToken = String(body.idToken || '');
     this.idTokenExpiresAt = Date.now() + (Number(body.expiresIn) || 3600) * 1000;
     this.lastError = '';
+    this.saveAuth();
+    // Best effort: new accounts get a verification email right away;
+    // logins refresh the verified flag. Neither blocks login/sync.
+    try {
+      if (action === 'signUp') await this.sendEmailVerification();
+      else await this.refreshEmailVerified();
+    } catch (_) { /* status/resend stays available in the UI */ }
+    return this.state();
+  }
+
+  // Password reset email (Gmail only, same rule as register/login).
+  async sendPasswordReset(email) {
+    this.requireConfigured();
+    const cleanEmail = normalizeGmailAddress(email);
+    if (!cleanEmail) throw new Error(GMAIL_ONLY_MESSAGE);
+    const { ok, body } = await this.requestJson(this.authUrl('sendOobCode'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestType: 'PASSWORD_RESET', email: cleanEmail }),
+    });
+    if (!ok) {
+      const code = body && body.error && body.error.message;
+      throw new Error(friendlyError(code, 'Could not send the password reset email.'));
+    }
+    return { ok: true, email: cleanEmail };
+  }
+
+  // (Re)send the verification email to the logged-in Gmail address.
+  async sendEmailVerification() {
+    this.requireConfigured();
+    if (!this.loggedIn) throw new Error('Log in first.');
+    const token = await this.freshIdToken();
+    const { ok, body } = await this.requestJson(this.authUrl('sendOobCode'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestType: 'VERIFY_EMAIL', idToken: token }),
+    });
+    if (!ok) {
+      const code = body && body.error && body.error.message;
+      throw new Error(friendlyError(code, 'Could not send the verification email.'));
+    }
+    return this.state();
+  }
+
+  // Ask Firebase whether the logged-in email is verified yet.
+  async refreshEmailVerified() {
+    this.requireConfigured();
+    if (!this.loggedIn) throw new Error('Log in first.');
+    const token = await this.freshIdToken();
+    const { ok, body } = await this.requestJson(this.authUrl('lookup'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: token }),
+    });
+    if (!ok) {
+      const code = body && body.error && body.error.message;
+      throw new Error(friendlyError(code, 'Could not check verification status.'));
+    }
+    const user = body && Array.isArray(body.users) ? body.users[0] : null;
+    this.auth.emailVerified = Boolean(user && user.emailVerified);
     this.saveAuth();
     return this.state();
   }
@@ -251,7 +313,7 @@ class FirebaseSync {
 
   // Firestore document <-> sync payload. The payload JSON (account list
   // only, whitelisted in sync.js) rides in one string field so PC and
-  // Android share the exact same format as the Drive sync file.
+  // Android share the exact same payload format.
   documentFields(payload) {
     return {
       fields: {
