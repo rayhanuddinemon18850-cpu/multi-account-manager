@@ -23,16 +23,20 @@ fs.mkdirSync(driveFolder, { recursive: true });
 const payload = buildSyncPayload([{
   id: 'x1', name: 'Claude - A', service: 'claude', emailLabel: 'a@example.com',
   startUrl: 'https://claude.ai', group: 'Geo', category: 'Geo',
+  color: '#DC2626', icon: 'ga', pinned: true, lastUsedAt: '2026-12-26T00:00:00.000Z',
   updatedAt: '2026-12-26T00:00:00.000Z',
   password: 'should-not-sync', cookies: 'should-not-sync', session: 'nope',
 }], []);
 const payloadText = JSON.stringify(payload);
-assert.ok(!/password|cookie|session|should-not-sync/i.test(payloadText));
+assert.ok(!/password|cookie|session|should-not-sync|lastUsedAt/i.test(payloadText));
 assert.deepStrictEqual(
   Object.keys(payload.accounts[0]).sort(),
-  ['category', 'emailLabel', 'group', 'id', 'name', 'service', 'updatedAt', 'url']);
+  ['category', 'color', 'emailLabel', 'group', 'icon', 'id', 'name', 'pinned', 'service', 'updatedAt', 'url']);
 assert.strictEqual(payload.accounts[0].url, 'https://claude.ai');
-pass('sync payload is account-list only (id,name,service,url,group,category,emailLabel,updatedAt)');
+assert.strictEqual(payload.accounts[0].color, '#dc2626');
+assert.strictEqual(payload.accounts[0].icon, 'GA');
+assert.strictEqual(payload.accounts[0].pinned, true);
+pass('sync payload is account-list only (+color/icon/pinned, no lastUsedAt/secrets)');
 
 // --- merge: newer updatedAt wins, both directions ---
 const older = { id: 'a', name: 'Old name', service: 'claude', emailLabel: '', startUrl: 'https://claude.ai', group: '', category: '', updatedAt: '2026-12-26T01:00:00.000Z' };
@@ -85,6 +89,48 @@ assert.strictEqual(phone.listAccounts().length, 0);
 syncWithFolder(pc, driveFolder);
 assert.strictEqual(pc.listAccounts().length, 0);
 pass('delete propagates and does not resurrect');
+
+// --- customization syncs; settings + lastUsedAt stay local ---
+const custom = pc.addAccount({
+  name: 'Claude - Custom', service: 'claude', emailLabel: 'c@example.com',
+  startUrl: 'https://claude.ai', group: 'Geo', color: '#16A34A', icon: 'geo', pinned: true,
+});
+assert.strictEqual(custom.color, '#16a34a');
+assert.strictEqual(custom.icon, 'GE'); // capped at 2 letters
+pc.touchAccount(custom.id);
+const updatedBefore = pc.getAccount(custom.id).updatedAt;
+pc.touchAccount(custom.id);
+assert.strictEqual(pc.getAccount(custom.id).updatedAt, updatedBefore); // touch never bumps updatedAt
+syncWithFolder(pc, driveFolder);
+syncWithFolder(phone, driveFolder);
+const onPhone = phone.getAccount(custom.id);
+assert.strictEqual(onPhone.color, '#16a34a');
+assert.strictEqual(onPhone.icon, 'GE');
+assert.strictEqual(onPhone.pinned, true);
+assert.strictEqual(onPhone.lastUsedAt, ''); // last-used is per-device
+phone.togglePin(custom.id);
+syncWithFolder(phone, driveFolder);
+syncWithFolder(pc, driveFolder);
+assert.strictEqual(pc.getAccount(custom.id).pinned, false);
+assert.ok(pc.getAccount(custom.id).lastUsedAt); // local last-used survived merge
+pass('color/icon/pinned sync both ways; lastUsedAt stays local');
+
+const settingsStore = new Store(path.join(tmp, 'settings'));
+assert.strictEqual(settingsStore.getSettings().theme, 'system');
+settingsStore.updateSettings({ theme: 'light', accent: '#2563EB', sort: 'recent', density: 'compact', fontSize: 99, sidebarWidth: 100, showEmail: false, collapsedGroups: ['Geo', 'Geo'], bogus: 1 });
+const reloaded = new Store(path.join(tmp, 'settings')).getSettings();
+assert.strictEqual(reloaded.theme, 'light');
+assert.strictEqual(reloaded.accent, '#2563eb');
+assert.strictEqual(reloaded.sort, 'recent');
+assert.strictEqual(reloaded.density, 'compact');
+assert.strictEqual(reloaded.fontSize, 18); // clamped
+assert.strictEqual(reloaded.sidebarWidth, 220); // clamped
+assert.strictEqual(reloaded.showEmail, false);
+assert.deepStrictEqual(reloaded.collapsedGroups, ['Geo']);
+assert.strictEqual(reloaded.bogus, undefined);
+settingsStore.updateSettings({ theme: 'neon' }); // invalid ignored
+assert.strictEqual(settingsStore.getSettings().theme, 'light');
+pass('settings persist locally with validation/clamping');
 
 const fileText = fs.readFileSync(path.join(driveFolder, SYNC_FILENAME), 'utf8');
 assert.ok(!/password|cookie/i.test(fileText));

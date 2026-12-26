@@ -17,8 +17,9 @@ import java.time.Instant
  * one small file in it: [SYNC_FILENAME].
  *
  * Only the account LIST is synced: id, name, service, url, group,
- * category (plus emailLabel, a display label, and updatedAt for
- * merging). Passwords, session cookies and GeckoView storage are NEVER
+ * category (plus emailLabel, a display label, the display customization
+ * color/icon/pinned, and updatedAt for merging). Passwords, session
+ * cookies, GeckoView storage and the local lastUsedAt are NEVER
  * written to the sync file — each device signs in separately.
  *
  * Merge rule (same as pc/src/sync.js): per account id, the copy with the
@@ -63,6 +64,9 @@ object DriveFolderSync {
                     .put("emailLabel", account.emailLabel)
                     .put("group", account.group)
                     .put("category", account.group)
+                    .put("color", account.color)
+                    .put("icon", account.icon)
+                    .put("pinned", account.pinned)
                     .put("updatedAt", SyncTime.toIso(account.updatedAt))
             )
         }
@@ -112,6 +116,8 @@ object DriveFolderSync {
                 if (remote.emailLabel.isEmpty() && existing != null) {
                     remote.emailLabel = existing.emailLabel
                 }
+                // lastUsedAt is per-device: never let a sync overwrite it.
+                if (existing != null) remote.lastUsedAt = existing.lastUsedAt
                 byId[remote.id] = remote
             }
         }
@@ -140,7 +146,11 @@ object DriveFolderSync {
 
         val accounts = byId.values
             .filter { it.name.isNotBlank() && (it.startUrl.startsWith("http://") || it.startUrl.startsWith("https://")) }
-            .sortedWith(compareBy<Account> { it.group.lowercase() }.thenBy { it.name.lowercase() })
+            .sortedWith(
+                compareByDescending<Account> { it.pinned }
+                    .thenBy { it.group.lowercase() }
+                    .thenBy { it.name.lowercase() }
+            )
             .toMutableList()
         return MergeResult(accounts, tombById.values.toMutableList(), removedIds)
     }

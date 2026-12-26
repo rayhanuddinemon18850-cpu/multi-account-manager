@@ -9,8 +9,9 @@
 //   multi-account-manager-sync.json
 //
 // Only the account LIST is synced: id, name, service, url, group,
-// category (plus emailLabel, which is just a display label, and
-// updatedAt for merging). Passwords, session cookies and browser storage
+// category (plus emailLabel, which is just a display label, the display
+// customization color/icon/pinned, and updatedAt for merging).
+// Passwords, session cookies, browser storage and the local lastUsedAt
 // are NEVER written to the sync file — each device signs in separately
 // and keeps its own isolated sessions.
 //
@@ -49,6 +50,9 @@ function toSyncAccount(account) {
     emailLabel: String(account.emailLabel || '').trim(),
     group,
     category: group,
+    color: /^#[0-9a-fA-F]{6}$/.test(String(account.color || '')) ? String(account.color).toLowerCase() : '',
+    icon: String(account.icon || '').trim().slice(0, 2).toUpperCase(),
+    pinned: Boolean(account.pinned),
     updatedAt: toIso(account.updatedAt || account.createdAt),
   };
 }
@@ -67,6 +71,16 @@ function fromSyncAccount(synced, local) {
     startUrl: String(synced.url || synced.startUrl || '').trim(),
     group,
     category: group,
+    // Display customization syncs; if an older sync file lacks a field,
+    // keep the local value instead of wiping it.
+    color: synced.color != null
+      ? (/^#[0-9a-fA-F]{6}$/.test(String(synced.color)) ? String(synced.color).toLowerCase() : '')
+      : String((local && local.color) || ''),
+    icon: synced.icon != null
+      ? String(synced.icon).trim().slice(0, 2).toUpperCase()
+      : String((local && local.icon) || ''),
+    pinned: synced.pinned != null ? Boolean(synced.pinned) : Boolean(local && local.pinned),
+    lastUsedAt: (local && local.lastUsedAt) || '',
     createdAt: (local && local.createdAt) || toIso(synced.updatedAt),
     updatedAt: toIso(synced.updatedAt),
   };
@@ -146,7 +160,8 @@ function mergeAccounts(localAccounts, localTombstones, remote) {
   const accounts = [...byId.values()]
     .map((e) => e.account)
     .filter((a) => a.name && /^https?:\/\//i.test(a.startUrl))
-    .sort((x, y) => String(x.group || '').localeCompare(String(y.group || ''))
+    .sort((x, y) => Number(Boolean(y.pinned)) - Number(Boolean(x.pinned))
+      || String(x.group || '').localeCompare(String(y.group || ''))
       || x.name.localeCompare(y.name));
   const tombstones = [...tombById.values()]
     .map(({ id, deleted, updatedAt }) => ({ id, deleted, updatedAt }));

@@ -6,14 +6,18 @@
 // account stays logged in independently and switching accounts never
 // logs another account out. No passwords are stored by the app.
 
-const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, session, shell, dialog, nativeTheme } = require('electron');
 const path = require('path');
 const { Store } = require('./store');
 const { PRESETS } = require('./presets');
 const { syncWithFolder } = require('./sync');
 
-const SIDEBAR_WIDTH = 300;
 const TOOLBAR_HEIGHT = 52;
+// Sidebar width is a user setting (220-420); the renderer mirrors it in
+// the --sidebar-width CSS variable from the same settings object.
+function sidebarWidth() {
+  return store ? store.getSettings().sidebarWidth : 300;
+}
 
 let mainWindow = null;
 let store = null;
@@ -44,9 +48,9 @@ function layoutActiveView() {
     e.view.setVisible(isActive);
     if (isActive) {
       e.view.setBounds({
-        x: SIDEBAR_WIDTH,
+        x: sidebarWidth(),
         y: TOOLBAR_HEIGHT,
-        width: Math.max(0, width - SIDEBAR_WIDTH),
+        width: Math.max(0, width - sidebarWidth()),
         height: Math.max(0, height - TOOLBAR_HEIGHT),
       });
     }
@@ -61,6 +65,7 @@ function sendState() {
     locked: !unlocked,
     hasPin: store.hasPin(),
     accounts: store.listAccounts(),
+    settings: store.getSettings(),
     sync: store.getSyncState(),
     presets: PRESETS,
     activeAccountId,
@@ -221,6 +226,23 @@ function registerIpc() {
     return { ok: true };
   });
 
+  ipcMain.handle('settings:update', (_e, partial) => {
+    requireUnlocked();
+    const settings = store.updateSettings(partial || {});
+    nativeTheme.themeSource = settings.theme; // 'system' | 'dark' | 'light'
+    layoutActiveView(); // sidebar width may have changed
+    sendState();
+    return settings;
+  });
+
+  ipcMain.handle('accounts:togglePin', (_e, id) => {
+    requireUnlocked();
+    const account = store.togglePin(id);
+    autoSync();
+    sendState();
+    return account;
+  });
+
   ipcMain.handle('app:lock', () => {
     if (store.hasPin()) {
       unlocked = false;
@@ -266,6 +288,7 @@ function registerIpc() {
     if (!account) throw new Error('Account not found.');
     ensureView(account);
     activeAccountId = id;
+    store.touchAccount(id); // local last-used for "recent" sort; not synced
     layoutActiveView();
     sendState();
     return { ok: true };
@@ -386,6 +409,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
+  nativeTheme.themeSource = store.getSettings().theme;
   unlocked = !store.hasPin();
   registerIpc();
   if (unlocked) autoSync();

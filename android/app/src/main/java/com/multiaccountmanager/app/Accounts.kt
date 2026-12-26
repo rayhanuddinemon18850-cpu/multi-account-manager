@@ -34,6 +34,14 @@ data class Account(
     var emailLabel: String,
     var startUrl: String,
     var group: String = "",
+    /** Icon color as #RRGGBB, or "" for the service preset color. Synced. */
+    var color: String = "",
+    /** Custom icon letters (max 2), or "" for initials from name. Synced. */
+    var icon: String = "",
+    /** Pinned/favorite: shown in the top section. Synced. */
+    var pinned: Boolean = false,
+    /** Epoch millis last opened on THIS device; never synced. */
+    var lastUsedAt: Long = 0L,
     /** Epoch millis of last add/edit; Drive-folder sync merge key. */
     var updatedAt: Long = System.currentTimeMillis(),
 ) {
@@ -48,9 +56,21 @@ data class Account(
         .put("startUrl", startUrl)
         .put("group", group)
         .put("category", group)
+        .put("color", color)
+        .put("icon", icon)
+        .put("pinned", pinned)
+        .put("lastUsedAt", lastUsedAt)
         .put("updatedAt", updatedAt)
 
     companion object {
+        fun sanitizeColor(value: String): String {
+            val v = value.trim().lowercase()
+            return if (Regex("^#[0-9a-f]{6}$").matches(v)) v else ""
+        }
+
+        fun sanitizeIcon(value: String): String =
+            value.trim().take(2).uppercase()
+
         fun fromJson(json: JSONObject): Account = Account(
             id = json.optString("id", UUID.randomUUID().toString()),
             name = json.optString("name"),
@@ -59,10 +79,49 @@ data class Account(
             // Sync file calls it "url"; local store calls it "startUrl".
             startUrl = json.optString("startUrl").ifEmpty { json.optString("url") },
             group = json.optString("group").ifEmpty { json.optString("category") },
+            color = sanitizeColor(json.optString("color")),
+            icon = sanitizeIcon(json.optString("icon")),
+            pinned = json.optBoolean("pinned"),
+            lastUsedAt = SyncTime.parseMillis(json.opt("lastUsedAt")),
             updatedAt = SyncTime.parseMillis(json.opt("updatedAt")),
         )
     }
 }
+
+/**
+ * Appearance/list settings, persisted locally on this device only
+ * (never synced). theme: system|dark|light; accent: #RRGGBB;
+ * sort: pinned|name|recent; density: comfortable|compact;
+ * fontSize: base text size in sp (13-18).
+ */
+data class AppSettings(
+    var theme: String = "system",
+    var accent: String = "#7c5cff",
+    var sort: String = "pinned",
+    var density: String = "comfortable",
+    var fontSize: Int = 15,
+    var showEmail: Boolean = true,
+) {
+    fun sanitized(): AppSettings = AppSettings(
+        theme = if (theme in listOf("system", "dark", "light")) theme else "system",
+        accent = Account.sanitizeColor(accent).ifEmpty { "#7c5cff" },
+        sort = if (sort in listOf("pinned", "name", "recent")) sort else "pinned",
+        density = if (density in listOf("comfortable", "compact")) density else "comfortable",
+        fontSize = fontSize.coerceIn(13, 18),
+        showEmail = showEmail,
+    )
+}
+
+val ACCENT_COLORS: List<Pair<String, String>> = listOf(
+    "Purple" to "#7c5cff",
+    "Blue" to "#2563eb",
+    "Teal" to "#0ea5a4",
+    "Green" to "#16a34a",
+    "Orange" to "#d97706",
+    "Red" to "#dc2626",
+    "Pink" to "#db2777",
+    "Gray" to "#64748b",
+)
 
 /** A deletion marker so Drive sync propagates deletes (see Sync.kt). */
 data class Tombstone(val id: String, val updatedAt: Long) {
@@ -124,6 +183,27 @@ class AccountStore(context: Context) {
                 if (value == null) remove(SYNC_FOLDER_KEY) else putString(SYNC_FOLDER_KEY, value)
             }.apply()
         }
+
+    fun loadSettings(): AppSettings = AppSettings(
+        theme = prefs.getString("set_theme", "system") ?: "system",
+        accent = prefs.getString("set_accent", "#7c5cff") ?: "#7c5cff",
+        sort = prefs.getString("set_sort", "pinned") ?: "pinned",
+        density = prefs.getString("set_density", "comfortable") ?: "comfortable",
+        fontSize = prefs.getInt("set_font_size", 15),
+        showEmail = prefs.getBoolean("set_show_email", true),
+    ).sanitized()
+
+    fun saveSettings(settings: AppSettings) {
+        val s = settings.sanitized()
+        prefs.edit()
+            .putString("set_theme", s.theme)
+            .putString("set_accent", s.accent)
+            .putString("set_sort", s.sort)
+            .putString("set_density", s.density)
+            .putInt("set_font_size", s.fontSize)
+            .putBoolean("set_show_email", s.showEmail)
+            .apply()
+    }
 
     var lastSyncAt: Long
         get() = prefs.getLong(LAST_SYNC_KEY, 0L)

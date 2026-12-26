@@ -2,6 +2,7 @@ package com.multiaccountmanager.app
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.app.AlertDialog
 import android.graphics.Color
@@ -16,10 +17,12 @@ import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -40,11 +43,15 @@ import org.mozilla.geckoview.GeckoView
  *
  * No passwords are stored by the app; sign-in happens on each service's own
  * page inside that account's session.
+ *
+ * Customization (theme/accent/sort/density/font size/show email) is stored
+ * locally only; account color/icon/pinned sync with the account list.
  */
 class MainActivity : Activity() {
 
     private lateinit var store: AccountStore
     private var accounts: MutableList<Account> = mutableListOf()
+    private lateinit var settings: AppSettings
 
     private var runtime: GeckoRuntime? = null
     // account id -> open session (kept alive so switching is instant)
@@ -53,6 +60,7 @@ class MainActivity : Activity() {
     private var canGoBack = false
     private var canGoForward = false
 
+    private lateinit var rootLayout: FrameLayout
     private lateinit var listScreen: LinearLayout
     private lateinit var browserScreen: LinearLayout
     private lateinit var accountListView: ListView
@@ -64,27 +72,94 @@ class MainActivity : Activity() {
     private lateinit var syncStatusLabel: TextView
     private lateinit var syncNowButton: Button
 
-    private val bg = Color.parseColor("#0F172A")
-    private val panel = Color.parseColor("#16213A")
-    private val border = Color.parseColor("#2A3A5F")
-    private val textColor = Color.parseColor("#E8EEFC")
-    private val muted = Color.parseColor("#93A4C4")
-    private val accent = Color.parseColor("#7C5CFF")
+    // Palette, recomputed from settings in applyPalette().
+    private var bg = Color.parseColor("#0F172A")
+    private var panel = Color.parseColor("#16213A")
+    private var border = Color.parseColor("#2A3A5F")
+    private var textColor = Color.parseColor("#E8EEFC")
+    private var muted = Color.parseColor("#93A4C4")
+    private var accent = Color.parseColor("#7C5CFF")
+
+    // One list row: either a group header or an account.
+    private sealed class Row {
+        data class Header(val title: String, val count: Int) : Row()
+        data class Item(val account: Account) : Row()
+    }
+    private var rows: List<Row> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = AccountStore(this)
         accounts = store.load()
+        settings = store.loadSettings()
+        applyPalette()
 
-        val root = FrameLayout(this).apply { setBackgroundColor(bg) }
-        listScreen = buildListScreen()
-        browserScreen = buildBrowserScreen()
-        browserScreen.visibility = View.GONE
-        root.addView(listScreen, matchParent())
-        root.addView(browserScreen, matchParent())
-        setContentView(root)
+        rootLayout = FrameLayout(this)
+        buildScreens()
+        setContentView(rootLayout)
         refreshList()
         runSync(showResult = false) // pull latest account list on start
+    }
+
+    private fun applyPalette() {
+        val systemDark = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val dark = when (settings.theme) {
+            "dark" -> true
+            "light" -> false
+            else -> systemDark
+        }
+        if (dark) {
+            bg = Color.parseColor("#0F172A")
+            panel = Color.parseColor("#16213A")
+            border = Color.parseColor("#2A3A5F")
+            textColor = Color.parseColor("#E8EEFC")
+            muted = Color.parseColor("#93A4C4")
+        } else {
+            bg = Color.parseColor("#EEF1F7")
+            panel = Color.parseColor("#FFFFFF")
+            border = Color.parseColor("#C9D3E6")
+            textColor = Color.parseColor("#16213A")
+            muted = Color.parseColor("#5B6B8C")
+        }
+        accent = try {
+            Color.parseColor(settings.accent)
+        } catch (e: Exception) {
+            Color.parseColor("#7C5CFF")
+        }
+    }
+
+    /** (Re)build both screens with the current palette/settings. Open
+     *  Gecko sessions are kept and re-attached, so changing a setting
+     *  never logs anyone out. */
+    private fun buildScreens() {
+        val searchText = if (::searchInput.isInitialized) searchInput.text.toString() else ""
+        val wasBrowsing = ::browserScreen.isInitialized &&
+            browserScreen.visibility == View.VISIBLE
+
+        rootLayout.removeAllViews()
+        rootLayout.setBackgroundColor(bg)
+        listScreen = buildListScreen()
+        browserScreen = buildBrowserScreen()
+        if (searchText.isNotEmpty()) searchInput.setText(searchText)
+        browserScreen.visibility = if (wasBrowsing) View.VISIBLE else View.GONE
+        listScreen.visibility = if (wasBrowsing) View.GONE else View.VISIBLE
+        rootLayout.addView(listScreen, matchParent())
+        rootLayout.addView(browserScreen, matchParent())
+        currentAccount?.let { account ->
+            sessions[account.id]?.let { session ->
+                geckoView.setSession(session)
+                urlLabel.text = account.startUrl
+            }
+        }
+    }
+
+    private fun applySettings(newSettings: AppSettings) {
+        settings = newSettings.sanitized()
+        store.saveSettings(settings)
+        applyPalette()
+        buildScreens()
+        refreshList()
     }
 
     // ---------------------------------------------------------------- list UI
@@ -95,15 +170,26 @@ class MainActivity : Activity() {
             setPadding(dp(18), dp(20), dp(18), dp(16))
             setBackgroundColor(bg)
         }
-        layout.addView(TextView(this).apply {
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(this).apply {
             text = "Multi Account Manager"
-            textSize = 22f
+            textSize = (settings.fontSize + 7).toFloat()
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(textColor)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        titleRow.addView(Button(this).apply {
+            text = "⚙ Settings"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { showSettingsDialog() }
         })
+        layout.addView(titleRow)
         layout.addView(TextView(this).apply {
-            text = "Each account keeps its own logged-in session. Tap an account to open it; long-press for edit / log out / delete."
-            textSize = 13f
+            text = "Each account keeps its own logged-in session. Tap an account to open it; long-press for pin / edit / log out / delete."
+            textSize = (settings.fontSize - 2).toFloat()
             setTextColor(muted)
             setPadding(0, dp(4), 0, dp(14))
         })
@@ -126,12 +212,12 @@ class MainActivity : Activity() {
 
         accountListView = ListView(this).apply {
             divider = null
-            dividerHeight = dp(8)
+            dividerHeight = if (settings.density == "compact") dp(4) else dp(8)
             setOnItemClickListener { _, _, position, _ ->
-                visibleAccounts().getOrNull(position)?.let { openAccount(it) }
+                (rows.getOrNull(position) as? Row.Item)?.let { openAccount(it.account) }
             }
             setOnItemLongClickListener { _, _, position, _ ->
-                visibleAccounts().getOrNull(position)?.let { showAccountMenu(it) }
+                (rows.getOrNull(position) as? Row.Item)?.let { showAccountMenu(it.account) }
                 true
             }
         }
@@ -140,7 +226,7 @@ class MainActivity : Activity() {
         ))
 
         syncStatusLabel = TextView(this).apply {
-            textSize = 12f
+            textSize = (settings.fontSize - 3).toFloat()
             setTextColor(muted)
             setPadding(dp(2), dp(10), dp(2), dp(6))
         }
@@ -183,6 +269,40 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun compareAccounts(a: Account, b: Account): Int =
+        if (settings.sort == "recent") {
+            val byRecent = b.lastUsedAt.compareTo(a.lastUsedAt)
+            if (byRecent != 0) byRecent
+            else {
+                val byUpdated = b.updatedAt.compareTo(a.updatedAt)
+                if (byUpdated != 0) byUpdated else a.name.lowercase().compareTo(b.name.lowercase())
+            }
+        } else {
+            a.name.lowercase().compareTo(b.name.lowercase())
+        }
+
+    /** Pinned section first, then one section per group (ungrouped last). */
+    private fun buildRows(visible: List<Account>): List<Row> {
+        val result = mutableListOf<Row>()
+        val pinned = visible.filter { it.pinned }
+            .sortedWith { a, b -> compareAccounts(a, b) }
+        if (pinned.isNotEmpty()) {
+            result.add(Row.Header("★ Pinned", pinned.size))
+            pinned.forEach { result.add(Row.Item(it)) }
+        }
+        val byGroup = visible.filter { !it.pinned }.groupBy { it.group.trim() }
+        val groupNames = byGroup.keys.sortedWith(
+            compareBy<String> { it.isEmpty() }.thenBy { it.lowercase() }
+        )
+        for (group in groupNames) {
+            val members = byGroup.getValue(group)
+                .sortedWith { a, b -> compareAccounts(a, b) }
+            result.add(Row.Header(group.ifEmpty { "Ungrouped" }, members.size))
+            members.forEach { result.add(Row.Item(it)) }
+        }
+        return result
+    }
+
     private fun refreshList() {
         if (!::accountListView.isInitialized) return
         if (::syncStatusLabel.isInitialized) {
@@ -198,51 +318,22 @@ class MainActivity : Activity() {
                     else " Tap Sync now."
             }
         }
-        val visible = visibleAccounts().sortedWith(
-            compareBy<Account> { it.group.lowercase() }.thenBy { it.name.lowercase() }
-        )
-        accountListView.adapter = object : ArrayAdapter<Account>(this, 0, visible) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val account = getItem(position)!!
-                val preset = Presets.byId(account.service)
-                val row = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    background = rounded(panel, border)
-                    setPadding(dp(14), dp(12), dp(14), dp(12))
-                }
-                row.addView(TextView(this@MainActivity).apply {
-                    text = initials(account.name)
-                    gravity = Gravity.CENTER
-                    setTextColor(Color.WHITE)
-                    setTypeface(typeface, Typeface.BOLD)
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
-                        setColor(preset.color)
-                    }
-                }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(12) })
+        rows = buildRows(visibleAccounts())
+        val compact = settings.density == "compact"
+        accountListView.adapter = object : ArrayAdapter<Row>(this, 0, rows) {
+            override fun isEnabled(position: Int): Boolean = rows[position] is Row.Item
 
-                val meta = LinearLayout(this@MainActivity).apply {
-                    orientation = LinearLayout.VERTICAL
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                return when (val row = rows[position]) {
+                    is Row.Header -> TextView(this@MainActivity).apply {
+                        text = "${row.title}  (${row.count})"
+                        textSize = (settings.fontSize - 3).toFloat()
+                        setTypeface(typeface, Typeface.BOLD)
+                        setTextColor(muted)
+                        setPadding(dp(4), dp(if (compact) 8 else 14), dp(4), dp(4))
+                    }
+                    is Row.Item -> accountRow(row.account, compact)
                 }
-                meta.addView(TextView(this@MainActivity).apply {
-                    text = account.name
-                    textSize = 16f
-                    setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(textColor)
-                })
-                meta.addView(TextView(this@MainActivity).apply {
-                    text = listOf(
-                        account.group,
-                        if (account.emailLabel.isNotEmpty()) {
-                            "${preset.name} - ${account.emailLabel}"
-                        } else preset.name
-                    ).filter { it.isNotEmpty() }.joinToString(" · ")
-                    textSize = 13f
-                    setTextColor(muted)
-                })
-                row.addView(meta, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                return row
             }
         }
         if (accounts.isEmpty()) {
@@ -250,16 +341,165 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun accountRow(account: Account, compact: Boolean): View {
+        val preset = Presets.byId(account.service)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(panel, border)
+            val pad = if (compact) 8 else 14
+            setPadding(dp(pad), dp(if (compact) 7 else 12), dp(pad), dp(if (compact) 7 else 12))
+        }
+        val dotColor = try {
+            if (account.color.isNotEmpty()) Color.parseColor(account.color) else preset.color
+        } catch (e: Exception) {
+            preset.color
+        }
+        val dotSize = if (compact) 32 else 42
+        row.addView(TextView(this).apply {
+            text = account.icon.ifEmpty { initials(account.name) }
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(dotColor)
+            }
+        }, LinearLayout.LayoutParams(dp(dotSize), dp(dotSize)).apply { rightMargin = dp(12) })
+
+        val meta = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        meta.addView(TextView(this).apply {
+            text = if (account.pinned) "★ ${account.name}" else account.name
+            textSize = (settings.fontSize + 1).toFloat()
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(textColor)
+        })
+        meta.addView(TextView(this).apply {
+            text = listOf(
+                account.group,
+                if (settings.showEmail && account.emailLabel.isNotEmpty()) {
+                    "${preset.name} - ${account.emailLabel}"
+                } else preset.name
+            ).filter { it.isNotEmpty() }.joinToString(" · ")
+            textSize = (settings.fontSize - 2).toFloat()
+            setTextColor(muted)
+        })
+        row.addView(meta, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+
     private fun showAccountMenu(account: Account) {
+        val pinLabel = if (account.pinned) "Unpin" else "Pin to top"
         AlertDialog.Builder(this)
             .setTitle(account.name)
-            .setItems(arrayOf("Open", "Edit", "Clear session / log out", "Delete")) { _, which ->
+            .setItems(arrayOf("Open", pinLabel, "Edit", "Clear session / log out", "Delete")) { _, which ->
                 when (which) {
                     0 -> openAccount(account)
-                    1 -> showAccountDialog(account)
-                    2 -> confirmClearSession(account)
-                    3 -> confirmDelete(account)
+                    1 -> {
+                        account.pinned = !account.pinned
+                        account.updatedAt = System.currentTimeMillis()
+                        store.save(accounts)
+                        refreshList()
+                        runSync(showResult = false)
+                    }
+                    2 -> showAccountDialog(account)
+                    3 -> confirmClearSession(account)
+                    4 -> confirmDelete(account)
                 }
+            }
+            .show()
+    }
+
+    // ------------------------------------------------------------ settings UI
+
+    private fun labeledSpinner(
+        container: LinearLayout,
+        label: String,
+        options: List<String>,
+        selectedIndex: Int,
+    ): Spinner {
+        container.addView(TextView(this).apply {
+            text = label
+            setTextColor(muted)
+            setPadding(0, dp(10), 0, 0)
+        })
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                options
+            )
+            setSelection(selectedIndex.coerceIn(0, options.size - 1))
+        }
+        container.addView(spinner)
+        return spinner
+    }
+
+    private fun showSettingsDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val themeSpinner = labeledSpinner(
+            container, "Theme",
+            listOf("System", "Dark", "Light"),
+            listOf("system", "dark", "light").indexOf(settings.theme)
+        )
+        val accentSpinner = labeledSpinner(
+            container, "Accent color",
+            ACCENT_COLORS.map { it.first },
+            ACCENT_COLORS.indexOfFirst { it.second == settings.accent }
+        )
+        val sortSpinner = labeledSpinner(
+            container, "Sort accounts",
+            listOf("Pinned first, then name", "Name (A-Z)", "Recently used"),
+            listOf("pinned", "name", "recent").indexOf(settings.sort)
+        )
+        val densitySpinner = labeledSpinner(
+            container, "List density",
+            listOf("Comfortable", "Compact"),
+            listOf("comfortable", "compact").indexOf(settings.density)
+        )
+        val fontSpinner = labeledSpinner(
+            container, "Font size",
+            listOf("Small", "Medium", "Large", "Extra large"),
+            when {
+                settings.fontSize <= 13 -> 0
+                settings.fontSize <= 15 -> 1
+                settings.fontSize <= 17 -> 2
+                else -> 3
+            }
+        )
+        val showEmailBox = CheckBox(this).apply {
+            text = "Show email label in list"
+            isChecked = settings.showEmail
+            setPadding(0, dp(12), 0, 0)
+        }
+        container.addView(showEmailBox)
+        container.addView(TextView(this).apply {
+            text = "Settings stay on this phone. Account color, icon letters and pin sync with the account list."
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(0, dp(10), 0, 0)
+        })
+
+        AlertDialog.Builder(this)
+            .setTitle("Settings")
+            .setView(ScrollView(this).apply { addView(container) })
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                applySettings(
+                    AppSettings(
+                        theme = listOf("system", "dark", "light")[themeSpinner.selectedItemPosition],
+                        accent = ACCENT_COLORS[accentSpinner.selectedItemPosition].second,
+                        sort = listOf("pinned", "name", "recent")[sortSpinner.selectedItemPosition],
+                        density = listOf("comfortable", "compact")[densitySpinner.selectedItemPosition],
+                        fontSize = listOf(13, 15, 17, 18)[fontSpinner.selectedItemPosition],
+                        showEmail = showEmailBox.isChecked,
+                    )
+                )
             }
             .show()
     }
@@ -289,6 +529,20 @@ class MainActivity : Activity() {
             hint = "Group / category (your own, optional)"
             setText(existing?.group ?: "")
         }
+        val colorOptions = listOf("Auto (service color)" to "") + ACCENT_COLORS
+        val colorSpinner = labeledSpinner(
+            container, "Icon color",
+            colorOptions.map { it.first },
+            colorOptions.indexOfFirst { it.second == (existing?.color ?: "") }
+        )
+        val iconInput = EditText(this).apply {
+            hint = "Icon letters (optional, max 2 - blank = initials)"
+            setText(existing?.icon ?: "")
+        }
+        val pinnedBox = CheckBox(this).apply {
+            text = "Pin to top (favorite)"
+            isChecked = existing?.pinned == true
+        }
         val urlInput = EditText(this).apply {
             hint = "Start URL, https://..."
             setText(existing?.startUrl ?: Presets.byId("Muse").url)
@@ -305,20 +559,26 @@ class MainActivity : Activity() {
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        container.addView(nameInput)
-        container.addView(serviceSpinner)
-        container.addView(emailInput)
-        container.addView(groupInput)
+        // colorSpinner's label + spinner were already added by labeledSpinner;
+        // add the rest in a sensible order around them.
+        container.addView(nameInput, 0)
+        container.addView(serviceSpinner, 1)
+        container.addView(emailInput, 2)
+        container.addView(groupInput, 3)
+        container.addView(iconInput)
+        container.addView(pinnedBox)
         container.addView(urlInput)
 
         AlertDialog.Builder(this)
             .setTitle(if (existing == null) "Add account" else "Edit account")
-            .setView(container)
+            .setView(ScrollView(this).apply { addView(container) })
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
                 val name = nameInput.text.toString().trim()
                 val url = urlInput.text.toString().trim()
                 val service = Presets.all[serviceSpinner.selectedItemPosition].id
+                val color = colorOptions[colorSpinner.selectedItemPosition].second
+                val icon = Account.sanitizeIcon(iconInput.text.toString())
                 when {
                     name.isEmpty() -> toast("Account name is required.")
                     !url.startsWith("http://") && !url.startsWith("https://") ->
@@ -330,6 +590,9 @@ class MainActivity : Activity() {
                             emailLabel = emailInput.text.toString().trim(),
                             startUrl = url,
                             group = groupInput.text.toString().trim(),
+                            color = color,
+                            icon = icon,
+                            pinned = pinnedBox.isChecked,
                         )
                         accounts.add(account)
                         store.save(accounts)
@@ -343,6 +606,9 @@ class MainActivity : Activity() {
                         existing.emailLabel = emailInput.text.toString().trim()
                         existing.startUrl = url
                         existing.group = groupInput.text.toString().trim()
+                        existing.color = color
+                        existing.icon = icon
+                        existing.pinned = pinnedBox.isChecked
                         existing.updatedAt = System.currentTimeMillis()
                         store.save(accounts)
                         refreshList()
@@ -505,13 +771,18 @@ class MainActivity : Activity() {
 
     private fun openAccount(account: Account) {
         currentAccount = account
+        // Local last-used for "recently used" sorting; does not bump
+        // updatedAt, so opening an account never overwrites a newer
+        // edit from the other device during sync.
+        account.lastUsedAt = System.currentTimeMillis()
+        store.save(accounts)
         val session = sessions.getOrPut(account.id) {
             // contextId = account id is the isolation key: this account's
             // cookies/localStorage are partitioned from every other account.
-            val settings = GeckoSessionSettings.Builder()
+            val sessionSettings = GeckoSessionSettings.Builder()
                 .contextId(account.id)
                 .build()
-            GeckoSession(settings).apply {
+            GeckoSession(sessionSettings).apply {
                 navigationDelegate = object : GeckoSession.NavigationDelegate {
                     override fun onLocationChange(
                         session: GeckoSession,
