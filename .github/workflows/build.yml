@@ -91,8 +91,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
-          name: Multi Account Manager v1.0.1
+          tag_name: v1.1.0
+          name: Multi Account Manager v1.1.0
           body: |
             Multi Account Manager v1.0.0
 
