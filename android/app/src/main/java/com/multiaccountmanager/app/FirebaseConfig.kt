@@ -15,9 +15,9 @@ package com.multiaccountmanager.app
  * ============================================================
  */
 object FirebaseConfig {
-    const val API_KEY = "AIzaSyCMCTq9Zkc_N5byvAmYEWKL6bQajZKLhJ0"
-    const val PROJECT_ID = "multi-account-manager-503a4"
-    const val AUTH_DOMAIN = "multi-account-manager-503a4.firebaseapp.com"
+    const val API_KEY = "AIzaSyB4__u_N8eKnXrqvMIjIGezZPE9XT-w55A"
+    const val PROJECT_ID = "multi-account-manager-46595"
+    const val AUTH_DOMAIN = "multi-account-manager-46595.firebaseapp.com"
 
     val isConfigured: Boolean
         get() = API_KEY.isNotEmpty() && PROJECT_ID.isNotEmpty() &&
