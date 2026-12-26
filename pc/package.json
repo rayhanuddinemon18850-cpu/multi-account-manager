@@ -23,8 +23,10 @@
       "target": [
         "nsis",
         "portable"
-      ]
-    }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "icon": "build/icon.png"
   },
   "description": "Multi-login browser: each account keeps its own isolated, persistent logged-in session.",
   "devDependencies": {
@@ -42,5 +44,5 @@
     "test": "electron --no-sandbox test/isolation-test.js",
     "test:sync": "node test/sync-test.js"
   },
-  "version": "1.1.1"
+  "version": "1.1.2"
 }
