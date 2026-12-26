@@ -36,6 +36,10 @@ assert.strictEqual(
   parseResetFromText('Available again in 5 hours.', now),
   new Date(now.getTime() + 5 * 3600000).toISOString());
 
+assert.strictEqual(parseResetFromText('Limit resets in 2h 15m.', now), new Date(now.getTime()+(2*60+15)*60000).toISOString());
+assert.strictEqual(parseResetFromText('Try again after about 45 minutes.', now), new Date(now.getTime()+45*60000).toISOString());
+d = local(parseResetFromText('Your limit will reset at 11 PM (Asia/Dhaka).', now)); assert.strictEqual(d.getHours(),23);
+d = local(parseResetFromText('Available again tomorrow at 9:00 AM.', now)); assert.strictEqual(d.getDate(),27);
 // No limit wording / unrelated clock -> nothing.
 assert.strictEqual(parseResetFromText('Meeting at 11:30 PM tomorrow.', now), '');
 assert.strictEqual(parseResetFromText('Hello, how can I help?', now), '');
