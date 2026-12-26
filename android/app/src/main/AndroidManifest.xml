@@ -22,37 +22,13 @@
             </intent-filter>
         </activity>
 
-        <!-- GeckoView runs web content in separate processes; these service
-             declarations are required by GeckoView. -->
+        <!-- GeckoView 159 declares gpu/socket/rdd/utility child services itself;
+             only the tab service is declared here. -->
         <service
             android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab"
             android:enabled="true"
             android:exported="false"
             android:isolatedProcess="false"
             android:process=":tab" />
-        <service
-            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$gpu"
-            android:enabled="true"
-            android:exported="false"
-            android:isolatedProcess="false"
-            android:process=":gpu" />
-        <service
-            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$socket"
-            android:enabled="true"
-            android:exported="false"
-            android:isolatedProcess="false"
-            android:process=":socket" />
-        <service
-            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$rdd"
-            android:enabled="true"
-            android:exported="false"
-            android:isolatedProcess="false"
-            android:process=":rdd" />
-        <service
-            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$utility"
-            android:enabled="true"
-            android:exported="false"
-            android:isolatedProcess="false"
-            android:process=":utility" />
     </application>
 </manifest>
