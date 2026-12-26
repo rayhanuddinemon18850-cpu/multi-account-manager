@@ -39,7 +39,7 @@ jobs:
 
       - name: Build debug APK (arm64)
         working-directory: android
-        run: gradle :app:assembleArm64Debug --stacktrace
+        run: gradle :app:assembleArm64Debug --stacktrace && find app/build/outputs/apk -name '*.apk' -execdir mv {} Multi-Account-Manager-Android.apk \;
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
