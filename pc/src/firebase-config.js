@@ -14,9 +14,9 @@
 // sidebar says sync is not set up yet.
 // ============================================================
 const FIREBASE_CONFIG = {
-  apiKey: 'AIzaSyCMCTq9Zkc_N5byvAmYEWKL6bQajZKLhJ0',
-  projectId: 'multi-account-manager-503a4',
-  authDomain: 'multi-account-manager-503a4.firebaseapp.com',
+  apiKey: 'AIzaSyB4__u_N8eKnXrqvMIjIGezZPE9XT-w55A',
+  projectId: 'multi-account-manager-46595',
+  authDomain: 'multi-account-manager-46595.firebaseapp.com',
 };
 
 function isFirebaseConfigured(config) {
