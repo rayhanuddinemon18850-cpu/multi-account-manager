@@ -192,6 +192,14 @@ tombstones so a deleted account does not reappear from the other
 device. Offline/logged out, local work continues and the status line
 shows any sync error.
 
+Every card shows its reset time small under the account name
+(`⏰ Reset 11:30 PM · in 2h 15m`); tap the clock line to quick-set it
+(+1h / +3h / +5h presets, manual date/time, or clear). On PC the app
+also auto-detects Claude's limit message on the account page
+("Your limit will reset at 11:30 PM") and sets the time by itself.
+Only accounts marked working show the pulsing green **● Working**
+badge next to the name; tap **○ Work** / **Stop** on the card to toggle.
+
 **Limit resets** (sidebar / account list button) lists every account
 with a usage limit reset time, soonest first, with usage % and a live
 countdown. **Per-account usage time** ("Used 2h 15m" on the card)
