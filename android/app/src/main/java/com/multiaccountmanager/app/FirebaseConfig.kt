@@ -10,7 +10,7 @@ package com.multiaccountmanager.app
  * controlled by Firebase Auth + Firestore security rules
  * (each user may only read/write users/{their-own-uid}).
  * Until real values are filled in, the app simply runs
- * local-only (Drive-folder sync still works) and the Firebase
+ * local-only and the Firebase
  * box on the account list says sync is not set up yet.
  * ============================================================
  */

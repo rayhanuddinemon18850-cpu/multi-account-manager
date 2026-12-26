@@ -59,6 +59,22 @@ async function fakeFetch(url, options = {}) {
       refreshToken: 'refresh-' + user.uid, expiresIn: '3600',
     });
   }
+  if (url.includes('accounts:sendOobCode')) {
+    const body = JSON.parse(options.body);
+    backend.oob = backend.oob || [];
+    backend.oob.push(body);
+    if (body.requestType === 'PASSWORD_RESET' && !backend.users.has(body.email)) {
+      return jsonResponse(400, { error: { message: 'EMAIL_NOT_FOUND' } });
+    }
+    return jsonResponse(200, { email: body.email || '' });
+  }
+  if (url.includes('accounts:lookup')) {
+    const { idToken } = JSON.parse(options.body);
+    const uid = String(idToken || '').replace('id-', '');
+    const entry = [...backend.users.entries()].find(([, u]) => u.uid === uid);
+    if (!entry) return jsonResponse(400, { error: { message: 'USER_NOT_FOUND' } });
+    return jsonResponse(200, { users: [{ localId: uid, email: entry[0], emailVerified: Boolean(entry[1].verified) }] });
+  }
   if (url.includes('securetoken.googleapis.com')) {
     const params = new URLSearchParams(options.body);
     const uid = String(params.get('refresh_token') || '').replace('refresh-', '');
@@ -115,6 +131,9 @@ function makeClient(dir) {
   await pc.register('a@gmail.com', 'secret1');
   assert.strictEqual(pc.state().loggedIn, true);
   assert.strictEqual(pc.state().email, 'a@gmail.com');
+  assert.strictEqual(pc.state().emailVerified, false);
+  assert.ok((backend.oob || []).some((o) => o.requestType === 'VERIFY_EMAIL'),
+    'register sends a verification email');
   const first = await pc.syncNow(pcStore);
   assert.strictEqual(first.accountCount, 1);
   const doc = backend.docs.get('uid-0');
@@ -205,6 +224,22 @@ function makeClient(dir) {
   assert.strictEqual(phoneStore.listAccounts().length, 1);
   assert.strictEqual(await phone.syncNow(phoneStore), null);
   pass('logout clears refresh token; local accounts remain; sync stops');
+
+  // --- password reset + email verification ---
+  await assert.rejects(() => pc.sendPasswordReset('a@temp-mail.org'), /Please use a Gmail/);
+  await assert.rejects(() => pc.sendPasswordReset('nobody@gmail.com'), /No account/);
+  const reset = await pc.sendPasswordReset('A@googlemail.com');
+  assert.strictEqual(reset.email, 'a@gmail.com');
+  assert.ok(backend.oob.some((o) => o.requestType === 'PASSWORD_RESET' && o.email === 'a@gmail.com'));
+  pass('password reset email: Gmail only, sent for existing account');
+  await pc.login('a@gmail.com', 'secret1');
+  assert.strictEqual(pc.state().emailVerified, false);
+  await pc.sendEmailVerification(); // resend
+  backend.users.get('a@gmail.com').verified = true; // user clicks the link
+  await pc.refreshEmailVerified();
+  assert.strictEqual(pc.state().emailVerified, true);
+  assert.strictEqual(makeClient(pcDir).state().emailVerified, true); // persisted
+  pass('email verification: resend, status check, verified flag persists');
 
   console.log('ALL FIREBASE TESTS PASSED');
 })().catch((err) => {

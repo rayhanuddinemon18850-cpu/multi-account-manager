@@ -90,7 +90,7 @@ function sanitizeUsageNote(value) {
 }
 
 function emptyData() {
-  return { version: 1, accounts: [], pin: null, tombstones: [], sync: { folder: '', lastSyncAt: '', lastSyncError: '' }, settings: defaultSettings() };
+  return { version: 1, accounts: [], pin: null, tombstones: [], settings: defaultSettings() };
 }
 
 class Store {
@@ -122,15 +122,13 @@ class Store {
             extraUsagePercent: sanitizeUsagePercent(a.extraUsagePercent),
             extraUsageNote: sanitizeUsageNote(a.extraUsageNote),
             lastUsedAt: a.lastUsedAt || '',
+            totalUsageMs: Math.max(0, Number(a.totalUsageMs) || 0), // local only, never synced
             updatedAt: a.updatedAt || a.createdAt || new Date(0).toISOString(),
           })),
           pin: parsed.pin || null,
           tombstones: Array.isArray(parsed.tombstones) ? parsed.tombstones : [],
-          sync: {
-            folder: (parsed.sync && parsed.sync.folder) || '',
-            lastSyncAt: (parsed.sync && parsed.sync.lastSyncAt) || '',
-            lastSyncError: (parsed.sync && parsed.sync.lastSyncError) || '',
-          },
+          // Legacy Drive-folder sync state (parsed.sync) is ignored:
+          // removed in 1.1.1, Firebase login sync replaces it.
           settings: sanitizeSettings(parsed.settings),
         };
         return;
@@ -180,6 +178,7 @@ class Store {
       extraUsagePercent: sanitizeUsagePercent(extraUsagePercent),
       extraUsageNote: sanitizeUsageNote(extraUsageNote),
       lastUsedAt: '',
+      totalUsageMs: 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -249,6 +248,16 @@ class Store {
     this.save();
   }
 
+  // Accumulate time this account was the active view on THIS device.
+  // Local only: never synced, never bumps updatedAt.
+  addUsageTime(id, ms) {
+    const account = this.data.accounts.find((a) => a.id === id);
+    const add = Math.round(Number(ms) || 0);
+    if (!account || add <= 0) return;
+    account.totalUsageMs = Math.max(0, Number(account.totalUsageMs) || 0) + add;
+    this.save();
+  }
+
   // ---- appearance / list settings (local to this device, never synced) ----
   getSettings() {
     return sanitizeSettings(this.data.settings);
@@ -264,7 +273,7 @@ class Store {
     const before = this.data.accounts.length;
     this.data.accounts = this.data.accounts.filter((a) => a.id !== id);
     if (this.data.accounts.length === before) throw new Error('Account not found.');
-    // Tombstone so Drive-folder sync propagates the deletion instead of
+    // Tombstone so Firebase sync propagates the deletion instead of
     // the other device resurrecting the account.
     this.data.tombstones = (this.data.tombstones || [])
       .filter((t) => t.id !== id)
@@ -272,7 +281,7 @@ class Store {
     this.save();
   }
 
-  // ---- Drive-folder sync state (account list only, see sync.js) ----
+  // ---- synced account list (Firebase, see sync.js) ----
   listTombstones() {
     return (this.data.tombstones || []).map((t) => ({ ...t }));
   }
@@ -281,25 +290,6 @@ class Store {
     this.data.accounts = accounts.map((a) => ({ ...a }));
     this.data.tombstones = (tombstones || []).map((t) => ({ ...t }));
     this.save();
-  }
-
-  getSyncState() {
-    return { ...(this.data.sync || { folder: '', lastSyncAt: '', lastSyncError: '' }) };
-  }
-
-  setSyncFolder(folder) {
-    this.data.sync = { ...this.getSyncState(), folder: String(folder || '') };
-    this.save();
-    return this.getSyncState();
-  }
-
-  setSyncResult({ lastSyncAt, lastSyncError }) {
-    const sync = this.getSyncState();
-    if (lastSyncAt != null) sync.lastSyncAt = lastSyncAt;
-    if (lastSyncError != null) sync.lastSyncError = lastSyncError;
-    this.data.sync = sync;
-    this.save();
-    return this.getSyncState();
   }
 
   // ---- PIN lock (salted scrypt hash only) ----

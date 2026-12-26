@@ -53,7 +53,7 @@ data class Account(
     var extraUsagePercent: Int? = null,
     /** Second tracker: short note, e.g. referral balance. Synced. */
     var extraUsageNote: String = "",
-    // Presence flags from the sync file (not persisted): an older sync
+    // Presence flags from the sync payload (not persisted): an older sync
     // file without these fields must not wipe local tracker values,
     // while a present null/empty value means "cleared" and does.
     var usagePercentPresent: Boolean = true,
@@ -64,10 +64,12 @@ data class Account(
     var workingPresent: Boolean = true,
     /** Epoch millis last opened on THIS device; never synced. */
     var lastUsedAt: Long = 0L,
-    /** Epoch millis of last add/edit; Drive-folder sync merge key. */
+    /** Total time active on THIS device (ms); never synced. */
+    var totalUsageMs: Long = 0L,
+    /** Epoch millis of last add/edit; Firebase sync merge key. */
     var updatedAt: Long = System.currentTimeMillis(),
 ) {
-    /** Alias kept in the sync file alongside group (same value). */
+    /** Alias kept in the sync payload alongside group (same value). */
     val category: String get() = group
 
     fun toJson(): JSONObject = JSONObject()
@@ -113,7 +115,7 @@ data class Account(
             name = json.optString("name"),
             service = json.optString("service", "custom"),
             emailLabel = json.optString("emailLabel"),
-            // Sync file calls it "url"; local store calls it "startUrl".
+            // Sync payload calls it "url"; local store calls it "startUrl".
             startUrl = json.optString("startUrl").ifEmpty { json.optString("url") },
             group = json.optString("group").ifEmpty { json.optString("category") },
             color = sanitizeColor(json.optString("color")),
@@ -132,6 +134,7 @@ data class Account(
             extraUsageNotePresent = json.has("extraUsageNote"),
             workingPresent = json.has("working"),
             lastUsedAt = SyncTime.parseMillis(json.opt("lastUsedAt")),
+            totalUsageMs = maxOf(0L, json.optLong("totalUsageMs")),
             updatedAt = SyncTime.parseMillis(json.opt("updatedAt")),
         )
     }
@@ -200,7 +203,7 @@ val ACCENT_COLORS: List<Pair<String, String>> = listOf(
     "Gray" to "#64748b",
 )
 
-/** A deletion marker so Drive sync propagates deletes (see Sync.kt). */
+/** A deletion marker so Firebase sync propagates deletes (see Sync.kt). */
 data class Tombstone(val id: String, val updatedAt: Long) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -252,14 +255,8 @@ class AccountStore(context: Context) {
         prefs.edit().putString(TOMBSTONE_KEY, array.toString()).apply()
     }
 
-    /** SAF tree URI (as string) of the chosen Google Drive sync folder. */
-    var syncFolderUri: String?
-        get() = prefs.getString(SYNC_FOLDER_KEY, null)
-        set(value) {
-            prefs.edit().apply {
-                if (value == null) remove(SYNC_FOLDER_KEY) else putString(SYNC_FOLDER_KEY, value)
-            }.apply()
-        }
+    // Legacy Drive-folder sync prefs (sync_folder_uri/last_sync_at)
+    // are ignored: removed in 1.1.1, Firebase login sync replaces it.
 
     fun loadSettings(): AppSettings = AppSettings(
         theme = prefs.getString("set_theme", "system") ?: "system",
@@ -284,14 +281,8 @@ class AccountStore(context: Context) {
             .apply()
     }
 
-    var lastSyncAt: Long
-        get() = prefs.getLong(LAST_SYNC_KEY, 0L)
-        set(value) { prefs.edit().putLong(LAST_SYNC_KEY, value).apply() }
-
     companion object {
         private const val KEY = "accounts_json"
         private const val TOMBSTONE_KEY = "tombstones_json"
-        private const val SYNC_FOLDER_KEY = "sync_folder_uri"
-        private const val LAST_SYNC_KEY = "last_sync_at"
     }
 }

@@ -21,13 +21,13 @@ import javax.crypto.spec.GCMParameterSpec
  *     Secure Token REST for refresh-token exchange.
  *   - Data: Firestore REST, one document per user: users/{uid}. The
  *     document holds the SAME whitelisted account-list payload the
- *     Drive-folder sync uses (DriveFolderSync.buildPayload), stored as
+ *     account-list sync uses (AccountListSync.buildPayload), stored as
  *     a JSON string field. Passwords, session cookies and GeckoView
  *     storage NEVER leave the device; each device signs in to each
  *     service separately. The Firebase password itself is only sent to
  *     Google's auth endpoint and is never stored anywhere in the app.
- *   - Merge: identical rule to Drive sync (per id, newer updatedAt
- *     wins, deletions travel as tombstones) via DriveFolderSync.merge.
+ *   - Merge: per AccountListSync.merge (per id, newer updatedAt
+ *     wins, deletions travel as tombstones).
  *
  * Only the refresh token is persisted, encrypted with an Android
  * KeyStore AES-GCM key, in private SharedPreferences. When not logged
@@ -51,6 +51,8 @@ class FirebaseSync(context: Context) {
         get() = prefs.getLong(KEY_LAST_SYNC, 0L)
         private set(value) { prefs.edit().putLong(KEY_LAST_SYNC, value).apply() }
     var lastError: String = ""
+        private set
+    var emailVerified: Boolean = prefs.getBoolean(KEY_VERIFIED, false)
         private set
 
     val configured: Boolean get() = FirebaseConfig.isConfigured
@@ -89,6 +91,7 @@ class FirebaseSync(context: Context) {
                 )
             )
         }
+        emailVerified = false
         uid = json.optString("localId")
         email = json.optString("email", cleanEmail)
         refreshToken = json.optString("refreshToken")
@@ -97,6 +100,78 @@ class FirebaseSync(context: Context) {
             (json.optLong("expiresIn", 3600L)) * 1000L
         lastError = ""
         saveAuth()
+        // Best effort: new accounts get a verification email right
+        // away; logins refresh the verified flag. Never blocks login.
+        try {
+            if (action == "signUp") sendEmailVerification()
+            else refreshEmailVerified()
+        } catch (e: Exception) { /* resend/check stays in the UI */ }
+    }
+
+    /** Password reset email (Gmail only, same rule as login). */
+    fun sendPasswordReset(emailInput: String) {
+        requireConfigured()
+        val cleanEmail = normalizeGmailAddress(emailInput)
+            ?: throw IllegalStateException(GMAIL_ONLY_MESSAGE)
+        val body = JSONObject()
+            .put("requestType", "PASSWORD_RESET")
+            .put("email", cleanEmail)
+        val (status, json) = requestJson(
+            "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode" +
+                "?key=${enc(FirebaseConfig.API_KEY)}",
+            method = "POST", body = body.toString(),
+            contentType = "application/json",
+        )
+        if (status !in 200..299) throw IllegalStateException(
+            friendlyError(
+                json?.optJSONObject("error")?.optString("message"),
+                "Could not send the password reset email."
+            )
+        )
+    }
+
+    /** (Re)send the verification email to the logged-in address. */
+    fun sendEmailVerification() {
+        requireConfigured()
+        if (!loggedIn) throw IllegalStateException("Log in first.")
+        val body = JSONObject()
+            .put("requestType", "VERIFY_EMAIL")
+            .put("idToken", freshIdToken())
+        val (status, json) = requestJson(
+            "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode" +
+                "?key=${enc(FirebaseConfig.API_KEY)}",
+            method = "POST", body = body.toString(),
+            contentType = "application/json",
+        )
+        if (status !in 200..299) throw IllegalStateException(
+            friendlyError(
+                json?.optJSONObject("error")?.optString("message"),
+                "Could not send the verification email."
+            )
+        )
+    }
+
+    /** Ask Firebase whether the logged-in email is verified yet. */
+    fun refreshEmailVerified(): Boolean {
+        requireConfigured()
+        if (!loggedIn) throw IllegalStateException("Log in first.")
+        val body = JSONObject().put("idToken", freshIdToken())
+        val (status, json) = requestJson(
+            "https://identitytoolkit.googleapis.com/v1/accounts:lookup" +
+                "?key=${enc(FirebaseConfig.API_KEY)}",
+            method = "POST", body = body.toString(),
+            contentType = "application/json",
+        )
+        if (status !in 200..299) throw IllegalStateException(
+            friendlyError(
+                json?.optJSONObject("error")?.optString("message"),
+                "Could not check verification status."
+            )
+        )
+        val user = json?.optJSONArray("users")?.optJSONObject(0)
+        emailVerified = user?.optBoolean("emailVerified") ?: false
+        prefs.edit().putBoolean(KEY_VERIFIED, emailVerified).apply()
+        return emailVerified
     }
 
     fun logout() {
@@ -106,8 +181,9 @@ class FirebaseSync(context: Context) {
         idToken = ""
         idTokenExpiresAt = 0L
         lastError = ""
+        emailVerified = false
         prefs.edit().remove(KEY_UID).remove(KEY_EMAIL).remove(KEY_REFRESH)
-            .remove(KEY_LAST_SYNC).apply()
+            .remove(KEY_LAST_SYNC).remove(KEY_VERIFIED).apply()
     }
 
     private fun saveAuth() {
@@ -170,7 +246,7 @@ class FirebaseSync(context: Context) {
                 getStatus in 200..299 -> {
                     val raw = getJson?.optJSONObject("fields")
                         ?.optJSONObject("payload")?.optString("stringValue") ?: ""
-                    DriveFolderSync.parsePayload(raw)
+                    AccountListSync.parsePayload(raw)
                 }
                 else -> throw IllegalStateException(
                     "Firestore read failed: " + (
@@ -179,7 +255,7 @@ class FirebaseSync(context: Context) {
                         )
                 )
             }
-            val merged = DriveFolderSync.merge(
+            val merged = AccountListSync.merge(
                 accounts, store.loadTombstones(), remote.first, remote.second
             )
             accounts.clear()
@@ -187,7 +263,7 @@ class FirebaseSync(context: Context) {
             store.save(accounts)
             store.saveTombstones(merged.tombstones)
 
-            val payload = DriveFolderSync.buildPayload(merged.accounts, merged.tombstones)
+            val payload = AccountListSync.buildPayload(merged.accounts, merged.tombstones)
             val document = JSONObject().put(
                 "fields", JSONObject()
                     .put("version", JSONObject().put("integerValue", "1"))
@@ -354,6 +430,7 @@ class FirebaseSync(context: Context) {
         private const val KEY_EMAIL = "email"
         private const val KEY_REFRESH = "refresh_token_enc"
         private const val KEY_LAST_SYNC = "last_sync_at"
+        private const val KEY_VERIFIED = "email_verified"
         private const val KEY_ALIAS = "multi-account-manager-firebase"
         private val DEAD_TOKEN_CODES = setOf(
             "TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN", "USER_NOT_FOUND", "USER_DISABLED"

@@ -1,26 +1,33 @@
 'use strict';
 
-// Plain-Node test for Drive-folder sync (no Electron needed):
+// Plain-Node test for account-list sync payload/merge (no Electron):
 //   node test/sync-test.js
-// Proves: sync file contains only whitelisted account-list fields (no
+// Proves: payload contains only whitelisted account-list fields (no
 // password/session data), merge by id + updatedAt (newer wins both ways),
 // deletions propagate via tombstones, and two stores converge through a
-// shared folder.
+// shared payload (what Firebase stores in users/{uid}).
 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { Store } = require('../src/store');
-const { SYNC_FILENAME, buildSyncPayload, mergeAccounts, parseSyncPayload, syncWithFolder } = require('../src/sync');
+const { buildSyncPayload, mergeAccounts, parseSyncPayload } = require('../src/sync');
 
 function pass(msg) { console.log('PASS: ' + msg); }
 // Merge keys on updatedAt millis; cross-device edits in the same
 // millisecond would tie and keep the local copy, so nudge time forward.
 function tick() { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mam-sync-'));
-const driveFolder = path.join(tmp, 'Google Drive', 'Multi Account Manager');
-fs.mkdirSync(driveFolder, { recursive: true });
+// Shared payload standing in for the Firestore users/{uid} document.
+let sharedPayload = null;
+function syncWithFolder(store) {
+  const merged = mergeAccounts(store.listAccounts(), store.listTombstones(),
+    parseSyncPayload(sharedPayload));
+  store.applySyncedAccounts(merged.accounts, merged.tombstones);
+  sharedPayload = buildSyncPayload(merged.accounts, merged.tombstones);
+  return merged;
+}
 
 // --- whitelist: no secrets ever enter the sync file ---
 const payload = buildSyncPayload([{
@@ -73,32 +80,32 @@ assert.strictEqual(merged.accounts.length, 1);
 assert.strictEqual(merged.tombstones.length, 0);
 pass('tombstones propagate deletes; account newer than delete survives');
 
-// --- two devices converge through the shared folder ---
+// --- two devices converge through the shared payload ---
 const pc = new Store(path.join(tmp, 'pc'));
 const phone = new Store(path.join(tmp, 'phone'));
 const added = pc.addAccount({ name: 'Muse - Main', service: 'muse', emailLabel: '', startUrl: 'https://muse.ai', group: 'Main' });
-syncWithFolder(pc, driveFolder);
-assert.ok(fs.existsSync(path.join(driveFolder, SYNC_FILENAME)));
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+assert.ok(sharedPayload && sharedPayload.accounts.length === 1);
+syncWithFolder(phone);
 assert.strictEqual(phone.listAccounts().length, 1);
 assert.strictEqual(phone.listAccounts()[0].id, added.id);
 assert.strictEqual(phone.listAccounts()[0].group, 'Main');
-pass('account added on PC appears on second device via sync folder');
+pass('account added on PC appears on second device via shared payload');
 
 // Edit on phone, sync back to PC.
 phone.updateAccount(added.id, { name: 'Muse - Renamed', service: 'muse', emailLabel: '', startUrl: 'https://muse.ai', group: 'Renamed group' });
-syncWithFolder(phone, driveFolder);
-syncWithFolder(pc, driveFolder);
+syncWithFolder(phone);
+syncWithFolder(pc);
 assert.strictEqual(pc.getAccount(added.id).name, 'Muse - Renamed');
 assert.strictEqual(pc.getAccount(added.id).group, 'Renamed group');
 pass('edit + group change sync back to PC');
 
 // Delete on PC, must not resurrect from phone.
 pc.deleteAccount(added.id);
-syncWithFolder(pc, driveFolder);
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+syncWithFolder(phone);
 assert.strictEqual(phone.listAccounts().length, 0);
-syncWithFolder(pc, driveFolder);
+syncWithFolder(pc);
 assert.strictEqual(pc.listAccounts().length, 0);
 pass('delete propagates and does not resurrect');
 
@@ -113,8 +120,8 @@ pc.touchAccount(custom.id);
 const updatedBefore = pc.getAccount(custom.id).updatedAt;
 pc.touchAccount(custom.id);
 assert.strictEqual(pc.getAccount(custom.id).updatedAt, updatedBefore); // touch never bumps updatedAt
-syncWithFolder(pc, driveFolder);
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+syncWithFolder(phone);
 const onPhone = phone.getAccount(custom.id);
 assert.strictEqual(onPhone.color, '#16a34a');
 assert.strictEqual(onPhone.icon, 'GE');
@@ -122,8 +129,8 @@ assert.strictEqual(onPhone.pinned, true);
 assert.strictEqual(onPhone.lastUsedAt, ''); // last-used is per-device
 tick();
 phone.togglePin(custom.id);
-syncWithFolder(phone, driveFolder);
-syncWithFolder(pc, driveFolder);
+syncWithFolder(phone);
+syncWithFolder(pc);
 assert.strictEqual(pc.getAccount(custom.id).pinned, false);
 assert.ok(pc.getAccount(custom.id).lastUsedAt); // local last-used survived merge
 pass('color/icon/pinned sync both ways; lastUsedAt stays local');
@@ -135,8 +142,8 @@ const tracked = pc.addAccount({
   usagePercent: 80, resetAt: '2026-12-28T10:30:00.000Z', usageNote: 'weekly limit',
   extraUsagePercent: 35, extraUsageNote: 'referral tokens',
 });
-syncWithFolder(pc, driveFolder);
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+syncWithFolder(phone);
 assert.strictEqual(phone.getAccount(tracked.id).usagePercent, 80);
 assert.strictEqual(phone.getAccount(tracked.id).resetAt, '2026-12-28T10:30:00.000Z');
 assert.strictEqual(phone.getAccount(tracked.id).usageNote, 'weekly limit');
@@ -146,8 +153,8 @@ assert.strictEqual(phone.getAccount(tracked.id).extraUsageNote, 'referral tokens
 tick();
 const phoneCopy = phone.getAccount(tracked.id);
 phone.updateAccount(tracked.id, { ...phoneCopy, usagePercent: 95, usageNote: 'almost out', extraUsagePercent: 60, extraUsageNote: 'referral half gone' });
-syncWithFolder(phone, driveFolder);
-syncWithFolder(pc, driveFolder);
+syncWithFolder(phone);
+syncWithFolder(pc);
 assert.strictEqual(pc.getAccount(tracked.id).usagePercent, 95);
 assert.strictEqual(pc.getAccount(tracked.id).usageNote, 'almost out');
 assert.strictEqual(pc.getAccount(tracked.id).resetAt, '2026-12-28T10:30:00.000Z');
@@ -157,14 +164,14 @@ assert.strictEqual(pc.getAccount(tracked.id).extraUsageNote, 'referral half gone
 tick();
 const pcCopy = pc.getAccount(tracked.id);
 pc.updateAccount(tracked.id, { ...pcCopy, usagePercent: null, resetAt: '', usageNote: '', extraUsagePercent: null, extraUsageNote: '' });
-syncWithFolder(pc, driveFolder);
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+syncWithFolder(phone);
 assert.strictEqual(phone.getAccount(tracked.id).usagePercent, null);
 assert.strictEqual(phone.getAccount(tracked.id).resetAt, '');
 assert.strictEqual(phone.getAccount(tracked.id).usageNote, '');
 assert.strictEqual(phone.getAccount(tracked.id).extraUsagePercent, null);
 assert.strictEqual(phone.getAccount(tracked.id).extraUsageNote, '');
-// Older sync file without tracker fields must not wipe local values.
+// Older payload without tracker fields must not wipe local values.
 const legacy = mergeAccounts(
   [{ ...pc.getAccount(tracked.id), usagePercent: 40, resetAt: '2026-12-29T00:00:00.000Z', usageNote: 'keep me', extraUsagePercent: 20, extraUsageNote: 'keep extra', updatedAt: '2026-12-26T01:00:00.000Z' }],
   [],
@@ -180,22 +187,22 @@ pass('usage + extra/referral tracker sync both ways; clear propagates; old file 
 // --- working set syncs both ways; old file keeps local flag ---
 tick();
 phone.toggleWorking(tracked.id);
-syncWithFolder(phone, driveFolder);
-syncWithFolder(pc, driveFolder);
+syncWithFolder(phone);
+syncWithFolder(pc);
 assert.strictEqual(pc.getAccount(tracked.id).working, true);
 tick();
 pc.toggleWorking(tracked.id);
-syncWithFolder(pc, driveFolder);
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+syncWithFolder(phone);
 assert.strictEqual(phone.getAccount(tracked.id).working, false);
 // Working flag set in the Add/Edit dialog path (updateAccount) too.
 tick();
 const workCopy = pc.getAccount(tracked.id);
 pc.updateAccount(tracked.id, { ...workCopy, working: true });
-syncWithFolder(pc, driveFolder);
-syncWithFolder(phone, driveFolder);
+syncWithFolder(pc);
+syncWithFolder(phone);
 assert.strictEqual(phone.getAccount(tracked.id).working, true);
-// Older sync file without the working field must not wipe the local flag.
+// Older payload without the working field must not wipe the local flag.
 const legacyWorking = mergeAccounts(
   [{ ...pc.getAccount(tracked.id), working: true, updatedAt: '2026-12-26T01:00:00.000Z' }],
   [],
@@ -225,8 +232,17 @@ settingsStore.updateSettings({ sort: 'usage' });
 assert.strictEqual(settingsStore.getSettings().sort, 'usage');
 pass('settings persist locally with validation/clamping');
 
-const fileText = fs.readFileSync(path.join(driveFolder, SYNC_FILENAME), 'utf8');
+const fileText = JSON.stringify(sharedPayload);
 assert.ok(!/password|cookie/i.test(fileText));
-pass('sync file on disk contains no password/cookie data');
+pass('sync payload contains no password/cookie data');
+
+// --- per-account usage time is local only ---
+pc.addUsageTime(custom.id, 3661000);
+assert.strictEqual(pc.getAccount(custom.id).totalUsageMs, 3661000);
+assert.ok(!JSON.stringify(buildSyncPayload(pc.listAccounts(), [])).includes('totalUsageMs'));
+syncWithFolder(pc); syncWithFolder(phone);
+assert.strictEqual(pc.getAccount(custom.id).totalUsageMs, 3661000); // survives merge
+assert.strictEqual(phone.getAccount(custom.id).totalUsageMs, 0); // never synced
+pass('usage time accumulates locally and never syncs');
 
 console.log('ALL SYNC TESTS PASSED');

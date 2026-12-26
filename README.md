@@ -70,12 +70,19 @@ Since v1.1.0 the app has an optional username/password-style account
 system: register or log in with **email + password** (PC sidebar /
 Android account list → *Account sync (Firebase)* → **Log in /
 Register**), and the **account list** syncs through Firestore to every
-device logged in with the same email — no Drive folder needed. Log out
+device logged in with the same email. Only **Gmail addresses** may
+register/log in (temp mail and other domains are rejected). Log out
 any time; the local list stays on the device. Logged out (or offline)
-the app works local-only exactly as before, and Drive-folder sync
-below remains available as an alternative; both can be on at once.
+the app works local-only exactly as before. (Google Drive folder sync
+was removed in v1.1.1 — Firebase login sync replaces it; old saved
+folder settings are ignored.)
 
-What syncs is the same whitelisted list as Drive sync (names, groups,
+**Forgot password?** in the login dialog sends a Firebase password
+reset email. Registering sends an **email verification** mail; the
+sidebar/account list shows **Verified ✓** or **Email not verified**
+with **Resend verification** and **Check verification** buttons.
+
+What syncs is the whitelisted account list (names, groups,
 colors, pinned/working, usage tracker, `updatedAt`; deletions travel
 as tombstones; per account the newer `updatedAt` wins). It is stored
 as one Firestore document, `users/{uid}`, holding that payload as a
@@ -116,29 +123,6 @@ with an Android KeyStore key), so you stay logged in across restarts.
 Until step 5 is done the shipped TODO placeholders make the app show
 "Firebase sync is not set up yet" and run local-only.
 
-
-## Google Drive folder sync (account list only)
-
-PC and Android can share the **account list** through a separate Google
-Drive folder — no OAuth app or client secret needed, because Google
-Drive itself syncs the folder:
-
-1. Create a separate folder in Google Drive, e.g. `Multi Account Manager`,
-   and make sure Google Drive for Desktop syncs it to the PC.
-2. **PC:** sidebar → *Google Drive sync* → **Choose Drive folder** → pick
-   that synced folder. The app writes/reads
-   `multi-account-manager-sync.json` in it.
-3. **Android:** **Choose Drive folder** → pick the same Drive folder in
-   the system folder picker, then **Sync now**.
-
-What syncs: `id`, `name`, `service`, `url`, `group`, `category` (same as
-group), the email *label*, the display customization (`color`, `icon`
-letters, `pinned`, `working`), the manual usage tracker (`usagePercent`,
-`resetAt`, `usageNote`), the extra/referral-token tracker
-(`extraUsagePercent`, `extraUsageNote`), and `updatedAt`. What never syncs: passwords
-(none are stored), session cookies, browser storage, the per-device
-last-used time, or appearance settings — you still sign in once per
-device, and each device keeps its own isolated sessions.
 
 ## Customization
 
@@ -202,16 +186,28 @@ only on that device, so opening an account never overwrites a newer
 edit from the other device during sync.
 
 Sync runs automatically on start/unlock and after add/edit/delete, and
-manually via **Sync now**. Merging is per account id: the copy with the
-newer `updatedAt` wins; deletions propagate as tombstones so a deleted
-account does not reappear from the other device. The sync file is a few
-KB. If the folder is unavailable (Drive paused/not mounted), local work
-continues and the sidebar shows the sync error.
+manually via **Sync now** (when logged in). Merging is per account id:
+the copy with the newer `updatedAt` wins; deletions propagate as
+tombstones so a deleted account does not reappear from the other
+device. Offline/logged out, local work continues and the status line
+shows any sync error.
+
+**Limit resets** (sidebar / account list button) lists every account
+with a usage limit reset time, soonest first, with usage % and a live
+countdown. **Per-account usage time** ("Used 2h 15m" on the card)
+tracks how long each account was active on that device; it is local
+only and never syncs. Account **color** and **pin/favorite** (★) are
+set in Add/Edit (PC also has a ☆/★ button on each card; Android:
+long-press → Pin to top) and sync with the list.
+
+**Keyboard shortcuts** (PC, and Android with a hardware keyboard):
+**Ctrl+1…Ctrl+9** jumps to the Nth account in list order,
+**Ctrl+Tab** / **Ctrl+Shift+Tab** cycles to the next/previous account.
 
 ## Updates (auto-update check)
 
-Current version: **1.0.1** (PC `pc/package.json`, Android `versionName`
-1.0.1 / `versionCode` 101).
+Current version: **1.1.1** (PC `pc/package.json`, Android `versionName`
+1.1.1 / `versionCode` 111).
 
 The repository and its releases are **public**:
 <https://github.com/rayhanuddinemon18850-cpu/multi-account-manager/releases>.
@@ -315,7 +311,7 @@ workflow manually from the Actions tab) and it will:
 
 ```bash
 cd pc
-# Drive-folder sync merge (plain Node, no Electron):
+# Account-list sync payload/merge (plain Node, no Electron):
 node test/sync-test.js
 # Auto-update version/asset logic (plain Node, no network):
 node test/update-test.js
@@ -369,7 +365,7 @@ Verified on 2026-12-26 in a Linux VM (Electron 39.8.10, Xvfb):
   file-upload/prompt delegates yet, so some upload dialogs and JS prompts in
   web pages may not work in v0.1.
 - Sessions do not sync between PC and phone (by design): sign in once on
-  each device. Only the account list syncs, via Firebase login or the Drive folder below.
+  each device. Only the account list syncs, via Firebase login.
 - Installers are unsigned (SmartScreen / unknown-sources warnings expected).
 
 ## Project layout
@@ -379,7 +375,7 @@ multi-account-manager-app/
 ├── pc/                     Electron app (Windows target; also runs on Linux/macOS)
 │   ├── src/main.js         partitions, views, IPC, PIN lock
 │   ├── src/store.js        account metadata + PIN hash (no passwords)
-│   ├── src/sync.js         Drive-folder sync: merge by id + updatedAt
+│   ├── src/sync.js         sync payload + merge by id + updatedAt
 │   ├── src/firebase.js     Firebase Auth + Firestore REST account sync
 │   ├── src/firebase-config.js  TODO: Firebase apiKey/projectId
 │   ├── src/update.js       auto-update check + installer download
@@ -390,7 +386,7 @@ multi-account-manager-app/
 │   └── app/src/main/java/com/multiaccountmanager/app/
 │       ├── MainActivity.kt account list + per-account GeckoSession
 │       ├── Accounts.kt     presets, account model, SharedPreferences store
-│       ├── Sync.kt         Drive-folder sync via Storage Access Framework
+│       ├── Sync.kt         sync payload + merge (AccountListSync)
 │       ├── FirebaseSync.kt Firebase Auth + Firestore REST account sync
 │       └── FirebaseConfig.kt   TODO: Firebase apiKey/projectId
 ├── docs/                   screenshots from the UI test

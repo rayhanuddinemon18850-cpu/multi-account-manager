@@ -10,7 +10,7 @@
 // controlled by Firebase Auth + Firestore security rules
 // (each user may only read/write users/{their-own-uid}).
 // Until real values are filled in, the app simply runs local-only
-// (Drive-folder sync still works) and the Firebase box in the
+// and the Firebase box in the
 // sidebar says sync is not set up yet.
 // ============================================================
 const FIREBASE_CONFIG = {

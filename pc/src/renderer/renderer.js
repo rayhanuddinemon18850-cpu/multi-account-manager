@@ -12,7 +12,6 @@ const DEFAULT_SETTINGS = {
 let state = {
   locked: true, hasPin: false, accounts: [], presets: [],
   activeAccountId: null, active: null,
-  sync: { folder: '', lastSyncAt: '', lastSyncError: '' },
   firebase: { configured: false, loggedIn: false, email: '', lastSyncAt: '', lastError: '', syncing: false },
   settings: { ...DEFAULT_SETTINGS },
 };
@@ -73,6 +72,14 @@ function resetCountdown(resetAt) {
 // accounts enter Ready to continue (reset time arrived -> click to open
 // and continue, top section); working accounts still waiting for their
 // reset sit in the Working section under it, with the countdown.
+function formatUsageTime(ms) {
+  const totalMin = Math.floor((Number(ms) || 0) / 60000);
+  if (totalMin < 1) return '';
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return 'Used ' + (h ? h + 'h ' : '') + m + 'm';
+}
+
 // Non-working accounts stay in their pinned/group sections, dimmed while
 // a working set exists, so the wrong account is not clicked by mistake.
 function isReady(account) {
@@ -185,6 +192,8 @@ function renderAccountItem(account, sectionKind) {
       ? preset.name + ' - ' + account.emailLabel
       : preset.name];
     if (countdown) subParts.push(countdown);
+    const used = formatUsageTime(account.totalUsageMs);
+    if (used) subParts.push(used);
     if (account.usageNote) subParts.push(account.usageNote);
     subEl.textContent = subParts.join(' · ');
     subEl.title = subEl.textContent;
@@ -426,35 +435,26 @@ function render() {
     }
   }
 
-  // Drive-folder sync status.
-  const sync = state.sync || { folder: '', lastSyncAt: '', lastSyncError: '' };
-  const syncStatus = $('syncStatus');
-  syncStatus.classList.toggle('error', Boolean(sync.lastSyncError));
-  syncStatus.textContent = sync.lastSyncError
-    ? 'Sync error: ' + sync.lastSyncError
-    : sync.folder
-      ? sync.folder + (sync.lastSyncAt ? ' · last synced ' + new Date(sync.lastSyncAt).toLocaleString() : '')
-      : 'No sync folder chosen. Account list only — passwords/sessions never sync.';
   // Firebase account-sync status.
   const fb = state.firebase || { configured: false, loggedIn: false, email: '', lastSyncAt: '', lastError: '', syncing: false };
   const fbStatus = $('firebaseStatus');
   fbStatus.classList.toggle('error', Boolean(fb.lastError));
   fbStatus.textContent = !fb.configured
-    ? 'Firebase sync is not set up yet. The app works local-only; Drive sync below still works.'
+    ? 'Firebase sync is not set up yet. The app works local-only.'
     : fb.lastError
       ? 'Sync error: ' + fb.lastError
       : fb.loggedIn
-        ? fb.email + (fb.syncing ? ' · syncing...'
+        ? fb.email + (fb.emailVerified ? ' · Verified ✓' : ' · Email not verified')
+          + (fb.syncing ? ' · syncing...'
           : fb.lastSyncAt ? ' · last synced ' + new Date(fb.lastSyncAt).toLocaleString()
           : ' · account list syncs to your other devices')
         : 'Not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync.';
   $('firebaseLoginBtn').classList.toggle('hidden', !fb.configured || fb.loggedIn);
   $('firebaseSyncBtn').classList.toggle('hidden', !fb.loggedIn);
   $('firebaseLogoutBtn').classList.toggle('hidden', !fb.loggedIn);
+  $('firebaseVerifyBtn').classList.toggle('hidden', !fb.loggedIn || fb.emailVerified);
+  $('firebaseCheckVerifyBtn').classList.toggle('hidden', !fb.loggedIn || fb.emailVerified);
 
-  $('syncFolderBtn').textContent = sync.folder ? 'Change folder' : 'Choose Drive folder';
-  $('syncNowBtn').classList.toggle('hidden', !sync.folder);
-  $('syncClearBtn').classList.toggle('hidden', !sync.folder);
 
   // Toolbar.
   const active = state.active;
@@ -713,6 +713,62 @@ $('firebaseLogoutBtn').addEventListener('click', async () => {
   }
 });
 
+$('firebaseForgotBtn').addEventListener('click', async () => {
+  if (!isGmailAddress($('fbEmail').value)) {
+    $('firebaseError').textContent = 'Enter your Gmail address first, then tap Forgot password.';
+    $('fbEmail').focus();
+    return;
+  }
+  $('firebaseError').textContent = 'Sending password reset email...';
+  try {
+    await window.api.firebaseResetPassword($('fbEmail').value);
+    $('firebaseError').textContent = 'Password reset email sent. Check your Gmail inbox.';
+  } catch (err) {
+    $('firebaseError').textContent = String(err.message || err)
+      .replace(/^Error invoking remote method '[^']+': Error: /, '');
+  }
+});
+$('firebaseVerifyBtn').addEventListener('click', async () => {
+  $('firebaseStatus').textContent = 'Sending verification email...';
+  try {
+    await window.api.firebaseResendVerification();
+    $('firebaseStatus').textContent = 'Verification email sent. Open it, then tap Check verification.';
+  } catch (_) { /* error shown via state */ }
+});
+$('firebaseCheckVerifyBtn').addEventListener('click', async () => {
+  try { await window.api.firebaseCheckVerification(); } catch (_) { /* shown via state */ }
+});
+
+// ---- Limit resets view ----
+function openLimitResets() {
+  const list = $('limitResetsList');
+  list.innerHTML = '';
+  const withReset = state.accounts
+    .filter((a) => a.resetAt)
+    .sort((a, b) => Date.parse(a.resetAt) - Date.parse(b.resetAt));
+  if (!withReset.length) {
+    list.textContent = 'No accounts have a limit reset time yet. Edit an account to set usage % and reset time.';
+  }
+  for (const account of withReset) {
+    const row = document.createElement('div');
+    row.className = 'account-sub';
+    const used = formatUsageTime(account.totalUsageMs);
+    row.textContent = account.name
+      + (account.usagePercent != null ? ' · ' + account.usagePercent + '% used' : '')
+      + ' · ' + (resetCountdown(account.resetAt) || 'reset passed')
+      + ' (' + new Date(account.resetAt).toLocaleString() + ')'
+      + (used ? ' · ' + used : '');
+    list.appendChild(row);
+  }
+  $('limitResetsDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
+}
+$('limitResetsBtn').addEventListener('click', openLimitResets);
+$('limitResetsClose').addEventListener('click', () => {
+  $('limitResetsDialog').classList.add('hidden');
+  window.api.setDialogOpen(false);
+});
+
 // ---- PIN dialog ----
 function openPinDialog() {
   $('pinError').textContent = '';
@@ -762,16 +818,6 @@ $('lockBtn').addEventListener('click', () => window.api.lock());
 
 // ---- toolbar + sidebar ----
 $('addBtn').addEventListener('click', () => openAccountDialog(null));
-$('syncFolderBtn').addEventListener('click', async () => {
-  await window.api.setDialogOpen(true); // hide native account view behind picker
-  try { await window.api.chooseSyncFolder(); }
-  finally { await window.api.setDialogOpen(false); }
-});
-$('syncNowBtn').addEventListener('click', async () => {
-  $('syncStatus').textContent = 'Syncing...';
-  try { await window.api.syncNow(); } catch (_) { /* error shown via state */ }
-});
-$('syncClearBtn').addEventListener('click', () => window.api.clearSyncFolder());
 $('search').addEventListener('input', render);
 $('serviceFilter').addEventListener('change', render);
 $('backBtn').addEventListener('click', () => window.api.back());
