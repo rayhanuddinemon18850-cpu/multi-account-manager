@@ -43,22 +43,24 @@
           <button id="updateDismissBtn" class="ghost">Later</button>
         </div>
       </div>
-      <button id="addBtn" class="primary wide">+ Add account</button>
-      <div class="sync-box">
-        <div class="sync-title">Account sync (Firebase)</div>
-        <div id="firebaseStatus" class="sync-status">Not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync.</div>
-        <div class="sync-actions">
-          <button id="firebaseLoginBtn" class="ghost">Log in / Register</button>
-          <button id="firebaseSyncBtn" class="ghost hidden">Sync now</button>
-          <button id="firebaseLogoutBtn" class="ghost hidden">Log out</button>
-          <button id="firebaseVerifyBtn" class="ghost hidden">Resend verification</button>
-          <button id="firebaseCheckVerifyBtn" class="ghost hidden">Check verification</button>
-        </div>
+      <button id="addBtn" class="primary wide add-btn">+ Add account</button>
+      <div class="sync-line">
+        <span class="sync-cloud" title="Account sync (Firebase)">&#9729;</span>
+        <span id="firebaseStatus" class="sync-status">Not synced</span>
+        <button id="firebaseLoginBtn" class="text-link">Log in</button>
+        <button id="firebaseSyncBtn" class="text-link hidden" title="Sync now">&#8635;</button>
+        <button id="firebaseLogoutBtn" class="text-link hidden">Log out</button>
       </div>
-      <button id="limitResetsBtn" class="ghost wide">Limit resets</button>
-      <button id="settingsBtn" class="ghost wide">&#9881; Settings</button>
-      <button id="pinBtn" class="ghost wide">PIN lock settings</button>
-      <button id="updateCheckBtn" class="ghost wide">Check for updates</button>
+      <div class="sync-verify">
+        <button id="firebaseVerifyBtn" class="text-link hidden">Resend verification</button>
+        <button id="firebaseCheckVerifyBtn" class="text-link hidden">Check verification</button>
+      </div>
+      <div class="footer-icons">
+        <button id="limitResetsBtn" title="Limit resets"><span>&#9200;</span>Resets</button>
+        <button id="settingsBtn" title="Settings"><span>&#9881;</span>Settings</button>
+        <button id="pinBtn" title="PIN lock settings"><span>&#128274;</span>PIN</button>
+        <button id="updateCheckBtn" title="Check for updates"><span>&#11014;</span>Updates</button>
+      </div>
       <div id="updateStatus" class="update-status"></div>
     </div>
   </aside>

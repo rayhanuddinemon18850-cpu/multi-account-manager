@@ -440,15 +440,23 @@ function render() {
   const fbStatus = $('firebaseStatus');
   fbStatus.classList.toggle('error', Boolean(fb.lastError));
   fbStatus.textContent = !fb.configured
+    ? 'Local only'
+    : fb.lastError
+      ? 'Sync error'
+      : fb.loggedIn
+        ? fb.email + (fb.emailVerified ? ' ✓' : ' · not verified')
+          + (fb.syncing ? ' · syncing...'
+          : fb.lastSyncAt ? ' · ' + new Date(fb.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+          : '')
+        : 'Not synced';
+  fbStatus.title = !fb.configured
     ? 'Firebase sync is not set up yet. The app works local-only.'
     : fb.lastError
       ? 'Sync error: ' + fb.lastError
       : fb.loggedIn
         ? fb.email + (fb.emailVerified ? ' · Verified ✓' : ' · Email not verified')
-          + (fb.syncing ? ' · syncing...'
-          : fb.lastSyncAt ? ' · last synced ' + new Date(fb.lastSyncAt).toLocaleString()
-          : ' · account list syncs to your other devices')
-        : 'Not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync.';
+          + (fb.lastSyncAt ? ' · last synced ' + new Date(fb.lastSyncAt).toLocaleString() : '')
+        : 'Log in to sync your account list to your other devices. Passwords/sessions never sync.';
   $('firebaseLoginBtn').classList.toggle('hidden', !fb.configured || fb.loggedIn);
   $('firebaseSyncBtn').classList.toggle('hidden', !fb.loggedIn);
   $('firebaseLogoutBtn').classList.toggle('hidden', !fb.loggedIn);
