@@ -2,8 +2,25 @@
 
 const $ = (id) => document.getElementById(id);
 
-let state = { locked: true, hasPin: false, accounts: [], presets: [], activeAccountId: null, active: null, sync: { folder: '', lastSyncAt: '', lastSyncError: '' } };
+const ACCENT_COLORS = ['#7c5cff', '#2563eb', '#0ea5a4', '#16a34a', '#d97706', '#dc2626', '#db2777', '#64748b'];
+const DEFAULT_SETTINGS = {
+  theme: 'system', accent: ACCENT_COLORS[0], sort: 'pinned',
+  density: 'comfortable', fontSize: 14, sidebarWidth: 300,
+  showEmail: true, collapsedGroups: [],
+};
+
+let state = {
+  locked: true, hasPin: false, accounts: [], presets: [],
+  activeAccountId: null, active: null,
+  sync: { folder: '', lastSyncAt: '', lastSyncError: '' },
+  settings: { ...DEFAULT_SETTINGS },
+};
 let editingId = null;
+let dialogColor = ''; // '' = service preset color
+
+function settings() {
+  return { ...DEFAULT_SETTINGS, ...(state.settings || {}) };
+}
 
 function presetById(id) {
   return state.presets.find((p) => p.id === id) || { name: id, color: '#64748b', url: '' };
@@ -14,7 +31,102 @@ function initials(name) {
     .slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 }
 
+// ---- appearance: theme / accent / density / font size / sidebar width ----
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+function applyAppearance() {
+  const s = settings();
+  const dark = s.theme === 'dark' || (s.theme === 'system' && systemDark.matches);
+  document.body.classList.toggle('light', !dark);
+  document.body.classList.toggle('compact', s.density === 'compact');
+  const root = document.documentElement.style;
+  root.setProperty('--accent', s.accent);
+  root.setProperty('--accent-2', s.accent);
+  root.setProperty('--font-size', s.fontSize + 'px');
+  root.setProperty('--sidebar-width', s.sidebarWidth + 'px');
+}
+systemDark.addEventListener('change', applyAppearance);
+
+// ---- sorting / grouping ----
+function compareAccounts(a, b) {
+  const sort = settings().sort;
+  if (sort === 'recent') {
+    const byRecent = String(b.lastUsedAt || '').localeCompare(String(a.lastUsedAt || ''));
+    if (byRecent) return byRecent;
+    return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+      || a.name.localeCompare(b.name);
+  }
+  // 'pinned' and 'name' both order by name inside a section; pinned
+  // accounts are pulled into their own top section either way.
+  return a.name.localeCompare(b.name);
+}
+
+function renderAccountItem(account) {
+  const s = settings();
+  const preset = presetById(account.service);
+  const item = document.createElement('div');
+  item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '');
+  item.title = 'Open ' + account.name;
+
+  const dot = document.createElement('div');
+  dot.className = 'account-dot';
+  dot.style.background = account.color || preset.color;
+  dot.textContent = account.icon || initials(account.name);
+
+  const meta = document.createElement('div');
+  meta.className = 'account-meta';
+  const nameEl = document.createElement('div');
+  nameEl.className = 'account-name';
+  nameEl.textContent = account.name;
+  const subEl = document.createElement('div');
+  subEl.className = 'account-sub';
+  subEl.textContent = s.showEmail && account.emailLabel
+    ? preset.name + ' - ' + account.emailLabel
+    : preset.name;
+  meta.append(nameEl, subEl);
+
+  const actions = document.createElement('div');
+  actions.className = 'account-actions';
+  const mkBtn = (label, title, handler, cls) => {
+    const btn = document.createElement('button');
+    btn.textContent = label;
+    btn.title = title;
+    if (cls) btn.className = cls;
+    btn.addEventListener('click', (e) => { e.stopPropagation(); handler(); });
+    return btn;
+  };
+  actions.append(
+    mkBtn(account.pinned ? '★' : '☆',
+      account.pinned ? 'Unpin account' : 'Pin account to top',
+      () => window.api.togglePin(account.id),
+      account.pinned ? 'pinned' : ''),
+    mkBtn('✎', 'Edit account', () => openAccountDialog(account)),
+    mkBtn('⎋', 'Clear session / log out this account only', async () => {
+      if (confirm('Log out "' + account.name + '" and clear only this account\'s session data? Other accounts stay logged in.')) {
+        await window.api.clearSession(account.id);
+      }
+    }),
+    mkBtn('🗑', 'Delete account', async () => {
+      if (confirm('Delete "' + account.name + '" and its saved session? This cannot be undone.')) {
+        await window.api.deleteAccount(account.id);
+      }
+    })
+  );
+
+  item.append(dot, meta);
+  if (account.pinned) {
+    const star = document.createElement('span');
+    star.className = 'pin-star';
+    star.textContent = '★';
+    item.append(star);
+  }
+  item.append(actions);
+  item.addEventListener('click', () => window.api.activateAccount(account.id));
+  return item;
+}
+
 function render() {
+  applyAppearance();
   $('lockScreen').classList.toggle('hidden', !state.locked);
   $('lockBtn').classList.toggle('hidden', !state.hasPin);
 
@@ -55,64 +167,52 @@ function render() {
     list.appendChild(empty);
   }
 
-  const grouped = [...visible].sort((x, y) =>
-    (x.group || '').localeCompare(y.group || '') || x.name.localeCompare(y.name));
-  let lastGroup = null;
-  for (const account of grouped) {
-    const groupName = (account.group || '').trim();
-    if (groupName && groupName !== lastGroup) {
-      const header = document.createElement('div');
-      header.className = 'group-header';
-      header.textContent = groupName;
-      list.appendChild(header);
+  // Sections: pinned first, then one collapsible section per group
+  // (ungrouped last). Searching shows everything expanded.
+  const s = settings();
+  const collapsed = new Set(s.collapsedGroups || []);
+  const sections = [];
+  const pinned = visible.filter((a) => a.pinned).sort(compareAccounts);
+  if (pinned.length) sections.push({ key: '__pinned', title: '★ Pinned', accounts: pinned });
+  const byGroup = new Map();
+  for (const account of visible) {
+    if (account.pinned) continue;
+    const group = (account.group || '').trim();
+    if (!byGroup.has(group)) byGroup.set(group, []);
+    byGroup.get(group).push(account);
+  }
+  const groupNames = [...byGroup.keys()].sort((x, y) =>
+    (x === '' ? 1 : 0) - (y === '' ? 1 : 0) || x.localeCompare(y));
+  for (const group of groupNames) {
+    sections.push({
+      key: group,
+      title: group || 'Ungrouped',
+      accounts: byGroup.get(group).sort(compareAccounts),
+    });
+  }
+
+  for (const section of sections) {
+    const isCollapsed = !query && collapsed.has(section.key);
+    const header = document.createElement('button');
+    header.className = 'group-header';
+    header.title = isCollapsed ? 'Expand group' : 'Collapse group';
+    const arrow = document.createElement('span');
+    arrow.textContent = isCollapsed ? '▸' : '▾';
+    const title = document.createElement('span');
+    title.textContent = section.title;
+    const count = document.createElement('span');
+    count.className = 'group-count';
+    count.textContent = '(' + section.accounts.length + ')';
+    header.append(arrow, title, count);
+    header.addEventListener('click', () => {
+      const next = new Set(settings().collapsedGroups || []);
+      if (next.has(section.key)) next.delete(section.key); else next.add(section.key);
+      window.api.updateSettings({ collapsedGroups: [...next] });
+    });
+    list.appendChild(header);
+    if (!isCollapsed) {
+      for (const account of section.accounts) list.appendChild(renderAccountItem(account));
     }
-    lastGroup = groupName;
-    const preset = presetById(account.service);
-    const item = document.createElement('div');
-    item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '');
-    item.title = 'Open ' + account.name;
-
-    const dot = document.createElement('div');
-    dot.className = 'account-dot';
-    dot.style.background = preset.color;
-    dot.textContent = initials(account.name);
-
-    const meta = document.createElement('div');
-    meta.className = 'account-meta';
-    const nameEl = document.createElement('div');
-    nameEl.className = 'account-name';
-    nameEl.textContent = account.name;
-    const subEl = document.createElement('div');
-    subEl.className = 'account-sub';
-    subEl.textContent = account.emailLabel ? preset.name + ' - ' + account.emailLabel : preset.name;
-    meta.append(nameEl, subEl);
-
-    const actions = document.createElement('div');
-    actions.className = 'account-actions';
-    const mkBtn = (label, title, handler) => {
-      const btn = document.createElement('button');
-      btn.textContent = label;
-      btn.title = title;
-      btn.addEventListener('click', (e) => { e.stopPropagation(); handler(); });
-      return btn;
-    };
-    actions.append(
-      mkBtn('✎', 'Edit account', () => openAccountDialog(account)),
-      mkBtn('⎋', 'Clear session / log out this account only', async () => {
-        if (confirm('Log out "' + account.name + '" and clear only this account\'s session data? Other accounts stay logged in.')) {
-          await window.api.clearSession(account.id);
-        }
-      }),
-      mkBtn('🗑', 'Delete account', async () => {
-        if (confirm('Delete "' + account.name + '" and its saved session? This cannot be undone.')) {
-          await window.api.deleteAccount(account.id);
-        }
-      })
-    );
-
-    item.append(dot, meta, actions);
-    item.addEventListener('click', () => window.api.activateAccount(account.id));
-    list.appendChild(item);
   }
 
   // Drive-folder sync status.
@@ -142,6 +242,30 @@ function render() {
   $('emptyState').classList.toggle('hidden', Boolean(active));
 }
 
+// ---- color swatches (shared by settings accent + account icon color) ----
+function renderSwatches(rowId, colors, selected, includeDefault, onPick) {
+  const row = $(rowId);
+  row.innerHTML = '';
+  if (includeDefault) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'swatch default-swatch' + (selected === '' ? ' selected' : '');
+    btn.textContent = 'Auto';
+    btn.title = 'Service color';
+    btn.addEventListener('click', () => onPick(''));
+    row.appendChild(btn);
+  }
+  for (const color of colors) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'swatch' + (selected === color ? ' selected' : '');
+    btn.style.background = color;
+    btn.title = color;
+    btn.addEventListener('click', () => onPick(color));
+    row.appendChild(btn);
+  }
+}
+
 // ---- account dialog ----
 function fillServiceOptions(selectedId) {
   const select = $('fService');
@@ -155,6 +279,13 @@ function fillServiceOptions(selectedId) {
   select.value = selectedId || 'Muse';
 }
 
+function renderDialogColor() {
+  renderSwatches('fColorRow', ACCENT_COLORS, dialogColor, true, (color) => {
+    dialogColor = color;
+    renderDialogColor();
+  });
+}
+
 function openAccountDialog(account) {
   editingId = account ? account.id : null;
   $('dialogTitle').textContent = account ? 'Edit account' : 'Add account';
@@ -163,6 +294,10 @@ function openAccountDialog(account) {
   $('fName').value = account ? account.name : '';
   $('fEmail').value = account ? account.emailLabel : '';
   $('fGroup').value = account ? (account.group || '') : '';
+  dialogColor = account ? (account.color || '') : '';
+  renderDialogColor();
+  $('fIcon').value = account ? (account.icon || '') : '';
+  $('fPinned').checked = Boolean(account && account.pinned);
   const groupOptions = $('groupOptions');
   groupOptions.innerHTML = '';
   for (const g of [...new Set(state.accounts.map((a) => (a.group || '').trim()).filter(Boolean))]) {
@@ -196,6 +331,9 @@ $('dialogSave').addEventListener('click', async () => {
     emailLabel: $('fEmail').value,
     startUrl: $('fUrl').value,
     group: $('fGroup').value,
+    color: dialogColor,
+    icon: $('fIcon').value,
+    pinned: $('fPinned').checked,
   };
   try {
     if (editingId) {
@@ -210,6 +348,46 @@ $('dialogSave').addEventListener('click', async () => {
   } catch (err) {
     $('dialogError').textContent = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '');
   }
+});
+
+// ---- settings dialog (changes apply + save immediately) ----
+function fillSettingsDialog() {
+  const s = settings();
+  $('sTheme').value = s.theme;
+  $('sSort').value = s.sort;
+  $('sDensity').value = s.density;
+  $('sFontSize').value = s.fontSize;
+  $('sFontSizeVal').textContent = s.fontSize;
+  $('sSidebarWidth').value = s.sidebarWidth;
+  $('sSidebarVal').textContent = s.sidebarWidth;
+  $('sShowEmail').checked = s.showEmail;
+  renderSwatches('sAccentRow', ACCENT_COLORS, s.accent, false, async (color) => {
+    await window.api.updateSettings({ accent: color });
+    fillSettingsDialog();
+  });
+}
+function openSettingsDialog() {
+  fillSettingsDialog();
+  $('settingsDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
+}
+function closeSettingsDialog() {
+  $('settingsDialog').classList.add('hidden');
+  window.api.setDialogOpen(false);
+}
+$('settingsBtn').addEventListener('click', openSettingsDialog);
+$('settingsClose').addEventListener('click', closeSettingsDialog);
+$('sTheme').addEventListener('change', () => window.api.updateSettings({ theme: $('sTheme').value }));
+$('sSort').addEventListener('change', () => window.api.updateSettings({ sort: $('sSort').value }));
+$('sDensity').addEventListener('change', () => window.api.updateSettings({ density: $('sDensity').value }));
+$('sShowEmail').addEventListener('change', () => window.api.updateSettings({ showEmail: $('sShowEmail').checked }));
+$('sFontSize').addEventListener('input', () => {
+  $('sFontSizeVal').textContent = $('sFontSize').value;
+  window.api.updateSettings({ fontSize: Number($('sFontSize').value) });
+});
+$('sSidebarWidth').addEventListener('input', () => {
+  $('sSidebarVal').textContent = $('sSidebarWidth').value;
+  window.api.updateSettings({ sidebarWidth: Number($('sSidebarWidth').value) });
 });
 
 // ---- PIN dialog ----

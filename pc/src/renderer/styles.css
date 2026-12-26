@@ -1,5 +1,5 @@
 :root {
-  --sidebar-width: 300px;   /* must match SIDEBAR_WIDTH in main.js */
+  --sidebar-width: 300px;   /* default; settings override via renderer */
   --toolbar-height: 52px;   /* must match TOOLBAR_HEIGHT in main.js */
   --bg: #0f172a;
   --panel: #16213a;
@@ -151,3 +151,50 @@ input:focus, select:focus { border-color: var(--accent); }
 .sync-status.error { color: #fca5a5; }
 .sync-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .sync-actions button { padding: 6px 9px; font-size: 12px; }
+
+/* ---------- customization: theme / accent / density / font size ---------- */
+:root { --font-size: 14px; --row-pad: 10px; --dot-size: 34px; }
+body { font-size: var(--font-size); }
+body.compact { --row-pad: 5px; --dot-size: 26px; }
+body.compact .account-list { gap: 2px; }
+.account-item { padding: var(--row-pad) 11px; }
+.account-dot { width: var(--dot-size); height: var(--dot-size); }
+.account-name { font-size: var(--font-size); }
+.account-sub { font-size: calc(var(--font-size) - 2px); }
+.brand-name { font-size: calc(var(--font-size) + 1px); }
+
+body.light {
+  --bg: #eef1f7;
+  --panel: #ffffff;
+  --panel-2: #e6ebf5;
+  --border: #c9d3e6;
+  --text: #16213a;
+  --muted: #5b6b8c;
+}
+body.light .lock-screen { background: radial-gradient(900px 600px at 50% 30%, #dbe4f7, var(--bg)); }
+body.light .error, body.light .sync-status.error { color: #b91c1c; }
+body.light button.danger { color: #b91c1c; }
+body.light .dialog-backdrop { background: rgba(22, 33, 58, 0.45); }
+
+.group-header {
+  display: flex; align-items: center; gap: 6px; width: 100%;
+  background: transparent; border: none; text-align: left; cursor: pointer;
+  font: inherit;
+}
+.group-header .group-count { font-weight: 400; letter-spacing: 0; }
+.pin-star { color: var(--accent); font-size: 13px; flex: none; }
+.account-actions button.pinned { color: var(--accent); }
+
+.swatch-row { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 6px; }
+.swatch {
+  width: 26px; height: 26px; border-radius: 50%; padding: 0;
+  border: 2px solid var(--border); cursor: pointer;
+}
+.swatch.selected { border-color: var(--text); outline: 2px solid var(--accent); outline-offset: 1px; }
+.swatch.default-swatch {
+  background: var(--panel-2); color: var(--muted); font-size: 10px;
+  display: flex; align-items: center; justify-content: center;
+}
+.check-row { display: flex !important; align-items: center; gap: 8px; }
+.check-row input { width: auto; }
+.dialog input[type="range"] { padding: 0; }

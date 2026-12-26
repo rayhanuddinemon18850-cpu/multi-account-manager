@@ -19,7 +19,7 @@
     </div>
   </div>
 
-  <!-- Sidebar (width must match SIDEBAR_WIDTH in main.js) -->
+  <!-- Sidebar (width comes from settings; main.js uses the same value) -->
   <aside id="sidebar">
     <div class="brand">
       <div class="brand-badge">M</div>
@@ -46,6 +46,7 @@
           <button id="syncClearBtn" class="ghost hidden" title="Stop syncing (keeps the file in Drive)">Stop</button>
         </div>
       </div>
+      <button id="settingsBtn" class="ghost wide">&#9881; Settings</button>
       <button id="pinBtn" class="ghost wide">PIN lock settings</button>
     </div>
   </aside>
@@ -89,6 +90,15 @@
         <input id="fGroup" type="text" list="groupOptions" placeholder="e.g. Geo Thinks Claude" autocomplete="off" />
         <datalist id="groupOptions"></datalist>
       </label>
+      <label>Icon color
+        <span class="swatch-row" id="fColorRow"></span>
+      </label>
+      <label>Icon letters (optional, max 2 — blank = initials from name)
+        <input id="fIcon" type="text" maxlength="2" placeholder="e.g. GA" autocomplete="off" />
+      </label>
+      <label class="check-row">
+        <input id="fPinned" type="checkbox" /> Pin to top (favorite)
+      </label>
       <label>Start URL
         <input id="fUrl" type="url" placeholder="https://..." autocomplete="off" />
       </label>
@@ -96,6 +106,51 @@
       <div class="dialog-actions">
         <button id="dialogCancel" class="ghost">Cancel</button>
         <button id="dialogSave" class="primary">Save account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Appearance / list settings dialog (saved on this device only) -->
+  <div id="settingsDialog" class="dialog-backdrop hidden">
+    <div class="dialog">
+      <h2>Settings</h2>
+      <label>Theme
+        <select id="sTheme">
+          <option value="system">System</option>
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+        </select>
+      </label>
+      <label>Accent color
+        <span class="swatch-row" id="sAccentRow"></span>
+      </label>
+      <label>Sort accounts
+        <select id="sSort">
+          <option value="pinned">Pinned first, then name</option>
+          <option value="name">Name (A-Z)</option>
+          <option value="recent">Recently used</option>
+        </select>
+      </label>
+      <label>List density
+        <select id="sDensity">
+          <option value="comfortable">Comfortable</option>
+          <option value="compact">Compact</option>
+        </select>
+      </label>
+      <label>Font size: <span id="sFontSizeVal"></span>px
+        <input id="sFontSize" type="range" min="12" max="18" step="1" />
+      </label>
+      <label>Sidebar width: <span id="sSidebarVal"></span>px
+        <input id="sSidebarWidth" type="range" min="220" max="420" step="10" />
+      </label>
+      <label class="check-row">
+        <input id="sShowEmail" type="checkbox" /> Show email label in list
+      </label>
+      <p class="muted">Settings stay on this PC. Account color, icon letters
+         and pin sync with the account list.</p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="settingsClose" class="primary">Done</button>
       </div>
     </div>
   </div>
