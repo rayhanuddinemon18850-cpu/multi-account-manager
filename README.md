@@ -64,6 +64,32 @@ app uses **GeckoView** (Firefox's engine):
   `onLocationChange(session, url, perms, hasUserGesture)` —
   https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSession.NavigationDelegate.html
 
+## Google Drive folder sync (account list only)
+
+PC and Android can share the **account list** through a separate Google
+Drive folder — no OAuth app or client secret needed, because Google
+Drive itself syncs the folder:
+
+1. Create a separate folder in Google Drive, e.g. `Multi Account Manager`,
+   and make sure Google Drive for Desktop syncs it to the PC.
+2. **PC:** sidebar → *Google Drive sync* → **Choose Drive folder** → pick
+   that synced folder. The app writes/reads
+   `multi-account-manager-sync.json` in it.
+3. **Android:** **Choose Drive folder** → pick the same Drive folder in
+   the system folder picker, then **Sync now**.
+
+What syncs: `id`, `name`, `service`, `url`, `group`, `category` (same as
+group), the email *label*, and `updatedAt`. What never syncs: passwords
+(none are stored), session cookies, or browser storage — you still sign
+in once per device, and each device keeps its own isolated sessions.
+
+Sync runs automatically on start/unlock and after add/edit/delete, and
+manually via **Sync now**. Merging is per account id: the copy with the
+newer `updatedAt` wins; deletions propagate as tombstones so a deleted
+account does not reappear from the other device. The sync file is a few
+KB. If the folder is unavailable (Drive paused/not mounted), local work
+continues and the sidebar shows the sync error.
+
 ## Running the PC app locally
 
 Requires Node.js 20+.
@@ -108,6 +134,8 @@ workflow manually from the Actions tab) and it will:
 
 ```bash
 cd pc
+# Drive-folder sync merge (plain Node, no Electron):
+node test/sync-test.js
 # Session isolation + CRUD + PIN (headless on Linux):
 xvfb-run -a npx electron --no-sandbox test/isolation-test.js
 # Real app launch: add/switch accounts, load public Claude/Muse pages,
@@ -155,8 +183,8 @@ Verified on 2026-12-26 in a Linux VM (Electron 39.8.10, Xvfb):
 - Android app has no PIN lock yet (rely on the phone's lock screen) and no
   file-upload/prompt delegates yet, so some upload dialogs and JS prompts in
   web pages may not work in v0.1.
-- No sync between PC and phone: accounts and sessions are per-device. Add the
-  same accounts on each device and sign in once on each.
+- Sessions do not sync between PC and phone (by design): sign in once on
+  each device. Only the account list syncs, via the Drive folder below.
 - Installers are unsigned (SmartScreen / unknown-sources warnings expected).
 
 ## Project layout
@@ -166,13 +194,15 @@ multi-account-manager-app/
 ├── pc/                     Electron app (Windows target; also runs on Linux/macOS)
 │   ├── src/main.js         partitions, views, IPC, PIN lock
 │   ├── src/store.js        account metadata + PIN hash (no passwords)
+│   ├── src/sync.js         Drive-folder sync: merge by id + updatedAt
 │   ├── src/presets.js      service presets
 │   ├── src/renderer/       sidebar + toolbar UI
 │   └── test/               isolation-test.js, ui-test.js
 ├── android/                Kotlin + GeckoView app
 │   └── app/src/main/java/com/multiaccountmanager/app/
 │       ├── MainActivity.kt account list + per-account GeckoSession
-│       └── Accounts.kt     presets, account model, SharedPreferences store
+│       ├── Accounts.kt     presets, account model, SharedPreferences store
+│       └── Sync.kt         Drive-folder sync via Storage Access Framework
 ├── docs/                   screenshots from the UI test
 └── .github/workflows/build.yml   APK + EXE builds (unrun)
 ```
