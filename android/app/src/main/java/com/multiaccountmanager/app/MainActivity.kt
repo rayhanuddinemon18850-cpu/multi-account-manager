@@ -977,6 +977,50 @@ class MainActivity : Activity() {
         }
     }
 
+    // GitHub's unauthenticated API allows only 60 requests/hour per IP,
+    // so shared IPs hit HTTP 403/429. Fallback: github.com/.../releases/
+    // latest redirects to .../releases/tag/vX.Y.Z — the tag is enough,
+    // and the APK asset name is fixed (app-arm64-debug.apk).
+    private fun fallbackRepo(url: String): Pair<String, String>? {
+        val m = Regex("""api\.github\.com/repos/([^/]+)/([^/]+)/releases/latest""")
+            .find(url) ?: return null
+        return m.groupValues[1] to m.groupValues[2]
+    }
+
+    private fun checkViaFallback(url: String, current: String) {
+        val (owner, repo) = fallbackRepo(url)
+            ?: throw Exception("Could not check for updates")
+        val page = "https://github.com/$owner/$repo/releases/latest"
+        val conn = URL(page).openConnection() as HttpURLConnection
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 15000
+        conn.readTimeout = 15000
+        conn.setRequestProperty("User-Agent", "Multi-Account-Manager")
+        try {
+            val location = conn.getHeaderField("Location")
+                ?: throw Exception("Could not check for updates")
+            val tag = Regex("""/releases/tag/(v?\d+\.\d+\.\d+)""")
+                .find(location)?.groupValues?.get(1)
+                ?: throw Exception("Could not check for updates")
+            val latest = parseVersion(tag)?.joinToString(".")
+                ?: throw Exception("Could not check for updates")
+            if (!isNewerVersion(latest, current)) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this, "You're up to date (v$current).", Toast.LENGTH_LONG
+                    ).show()
+                }
+                return
+            }
+            val apkName = "app-arm64-debug.apk"
+            val apkUrl = "https://github.com/$owner/$repo/releases/download/" +
+                "v$latest/$apkName"
+            runOnUiThread { showUpdateDialog(latest, current, apkUrl, apkName) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     private fun checkForUpdates() {
         Toast.makeText(this, "Checking for updates...", Toast.LENGTH_SHORT).show()
         val url = settings.updateUrl.ifBlank { DEFAULT_UPDATE_URL }
@@ -1011,10 +1055,21 @@ class MainActivity : Activity() {
                 }
                 runOnUiThread { showUpdateDialog(latest, current, apkUrl, apkName) }
             } catch (e: Exception) {
+                // Rate-limited (403/429): try the github.com redirect,
+                // which is not API-rate-limited.
+                val msg = e.message ?: ""
+                if (msg.contains("HTTP 403") || msg.contains("HTTP 429")) {
+                    try {
+                        checkViaFallback(url, currentVersionName())
+                        return@Thread
+                    } catch (_: Exception) {
+                        // fall through to friendly error
+                    }
+                }
                 runOnUiThread {
                     Toast.makeText(
                         this,
-                        "Could not check for updates. Updates may not be published yet.",
+                        "Could not check for updates. Please try again later.",
                         Toast.LENGTH_LONG
                     ).show()
                 }

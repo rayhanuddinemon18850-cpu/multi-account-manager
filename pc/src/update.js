@@ -110,7 +110,9 @@ function fetchJson(url, redirectsLeft = 5) {
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('end', () => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error('Update check failed (HTTP ' + res.statusCode + ').'));
+          const err = new Error('Update check failed (HTTP ' + res.statusCode + ').');
+          err.statusCode = res.statusCode;
+          reject(err);
           return;
         }
         try {
@@ -125,10 +127,89 @@ function fetchJson(url, redirectsLeft = 5) {
   });
 }
 
-async function checkForUpdate(updateUrl, currentVersion) {
+
+// GitHub's unauthenticated API allows only 60 requests/hour per IP, so
+// shared IPs hit HTTP 403/429. Fallback: github.com/.../releases/latest
+// redirects to .../releases/tag/vX.Y.Z — the tag alone is enough, and
+// the Setup asset name follows a fixed pattern.
+function fallbackInfoFromApiUrl(url) {
+  const m = String(url || '').match(
+    /api\.github\.com\/repos\/([^/]+)\/([^/]+)\/releases\/latest/i);
+  if (!m) return null;
+  const owner = m[1]; const repo = m[2];
+  return {
+    owner, repo,
+    latestPageUrl: 'https://github.com/' + owner + '/' + repo + '/releases/latest',
+  };
+}
+
+function evaluateFallbackTag(tag, currentVersion, info) {
+  const latest = parseVersion(tag);
+  if (!latest) throw new Error('No version found in the update information.');
+  const latestVersion = latest.join('.');
+  const cmp = compareVersions(latestVersion, currentVersion);
+  if (cmp === null) throw new Error('Could not compare versions.');
+  if (cmp <= 0) return { updateAvailable: false, currentVersion, latestVersion };
+  const fileName = 'Multi.Account.Manager.Setup.' + latestVersion + '.exe';
+  return {
+    updateAvailable: true,
+    currentVersion,
+    latestVersion,
+    downloadUrl: 'https://github.com/' + info.owner + '/' + info.repo +
+      '/releases/download/v' + latestVersion + '/' + fileName,
+    fileName,
+    releaseUrl: 'https://github.com/' + info.owner + '/' + info.repo +
+      '/releases/tag/v' + latestVersion,
+  };
+}
+
+// GET the latest-release page WITHOUT following redirects; resolves
+// with the Location header (…/releases/tag/vX.Y.Z).
+function fetchRedirectLocation(url) {
+  return new Promise((resolve, reject) => {
+    let target;
+    try { target = new URL(url); } catch (_) {
+      reject(new Error('Update URL is not a valid link.')); return;
+    }
+    const lib = target.protocol === 'https:' ? https : http;
+    const req = lib.get(target, {
+      headers: { 'User-Agent': 'Multi-Account-Manager' }, timeout: 15000,
+    }, (res) => {
+      res.resume();
+      if (res.headers.location) { resolve(res.headers.location); return; }
+      reject(new Error('Update check failed (HTTP ' + res.statusCode + ').'));
+    });
+    req.on('timeout', () => req.destroy(new Error('Update check timed out.')));
+    req.on('error', reject);
+  });
+}
+
+async function checkViaFallback(url, currentVersion, fetchLocation) {
+  const info = fallbackInfoFromApiUrl(url);
+  if (!info) throw new Error('Could not check for updates. Please try again later.');
+  const location = await (fetchLocation || fetchRedirectLocation)(info.latestPageUrl);
+  const m = String(location).match(/\/releases\/tag\/(v?\d+\.\d+\.\d+)/i);
+  if (!m) throw new Error('Could not check for updates. Please try again later.');
+  return evaluateFallbackTag(m[1], currentVersion, info);
+}
+
+async function checkForUpdate(updateUrl, currentVersion, deps) {
   const url = migrateUpdateUrl(updateUrl);
-  const release = await fetchJson(url);
-  return evaluateRelease(release, currentVersion);
+  try {
+    const release = await ((deps && deps.fetchJson) || fetchJson)(url);
+    return evaluateRelease(release, currentVersion);
+  } catch (err) {
+    // Rate-limited (403/429): fall back to the github.com redirect,
+    // which is not API-rate-limited.
+    if (err && (err.statusCode === 403 || err.statusCode === 429)) {
+      try {
+        return await checkViaFallback(url, currentVersion, deps && deps.fetchLocation);
+      } catch (_) {
+        throw new Error('Could not check for updates. Please try again later.');
+      }
+    }
+    throw err;
+  }
 }
 
 // Download a file, following redirects (GitHub asset downloads redirect to
@@ -189,5 +270,8 @@ module.exports = {
   pickSetupAsset,
   evaluateRelease,
   checkForUpdate,
+  checkViaFallback,
+  fallbackInfoFromApiUrl,
+  evaluateFallbackTag,
   downloadFile,
 };
