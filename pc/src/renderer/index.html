@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'" />
+  <title>Multi Account Manager</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Lock screen -->
+  <div id="lockScreen" class="lock-screen hidden">
+    <div class="lock-card">
+      <div class="lock-badge">M</div>
+      <h1>Multi Account Manager</h1>
+      <p>Enter your PIN to open your accounts.</p>
+      <input id="lockPin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" maxlength="12" />
+      <button id="unlockBtn" class="primary">Unlock</button>
+      <div id="lockError" class="error"></div>
+    </div>
+  </div>
+
+  <!-- Sidebar (width must match SIDEBAR_WIDTH in main.js) -->
+  <aside id="sidebar">
+    <div class="brand">
+      <div class="brand-badge">M</div>
+      <div>
+        <div class="brand-name">Multi Account</div>
+        <div class="brand-sub">Manager</div>
+      </div>
+      <button id="lockBtn" class="icon-btn hidden" title="Lock app">&#128274;</button>
+    </div>
+
+    <input id="search" type="search" placeholder="Search accounts..." autocomplete="off" />
+    <select id="serviceFilter"></select>
+
+    <div id="accountList" class="account-list"></div>
+
+    <div class="sidebar-footer">
+      <button id="addBtn" class="primary wide">+ Add account</button>
+      <button id="pinBtn" class="ghost wide">PIN lock settings</button>
+    </div>
+  </aside>
+
+  <!-- Toolbar (height must match TOOLBAR_HEIGHT in main.js) -->
+  <header id="toolbar">
+    <button id="backBtn" class="icon-btn" title="Back">&#8592;</button>
+    <button id="forwardBtn" class="icon-btn" title="Forward">&#8594;</button>
+    <button id="reloadBtn" class="icon-btn" title="Reload">&#8635;</button>
+    <button id="homeBtn" class="icon-btn" title="Go to start page">&#8962;</button>
+    <div id="urlBox" class="url-box">Select an account</div>
+    <button id="externalBtn" class="ghost" title="Open current page in your default browser">Open externally</button>
+  </header>
+
+  <!-- Placeholder shown where the account web view will sit -->
+  <main id="placeholder">
+    <div id="emptyState" class="empty-state">
+      <h2>No account selected</h2>
+      <p>Add an account, then click it. Each account keeps its own separate
+         logged-in session inside this app, so you can switch between Muse,
+         Claude and other accounts without logging out and in again.</p>
+      <p class="muted">First run starts empty. No passwords are stored by this
+         app; you sign in on each service's own page.</p>
+    </div>
+  </main>
+
+  <!-- Add / edit account dialog -->
+  <div id="accountDialog" class="dialog-backdrop hidden">
+    <div class="dialog">
+      <h2 id="dialogTitle">Add account</h2>
+      <label>Display name
+        <input id="fName" type="text" placeholder="e.g. Claude - Geo Arena" autocomplete="off" />
+      </label>
+      <label>Service
+        <select id="fService"></select>
+      </label>
+      <label>Email label (just a label, no password)
+        <input id="fEmail" type="text" placeholder="e.g. name@example.com" autocomplete="off" />
+      </label>
+      <label>Start URL
+        <input id="fUrl" type="url" placeholder="https://..." autocomplete="off" />
+      </label>
+      <div id="dialogError" class="error"></div>
+      <div class="dialog-actions">
+        <button id="dialogCancel" class="ghost">Cancel</button>
+        <button id="dialogSave" class="primary">Save account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PIN settings dialog -->
+  <div id="pinDialog" class="dialog-backdrop hidden">
+    <div class="dialog">
+      <h2>PIN lock</h2>
+      <p class="muted">Anyone who can open this app can open your logged-in
+         accounts. A PIN adds a lock screen on start. Only a salted hash of
+         the PIN is stored.</p>
+      <label id="currentPinRow">Current PIN
+        <input id="fCurrentPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" />
+      </label>
+      <label>New PIN (4-12 digits)
+        <input id="fNewPin" type="password" inputmode="numeric" maxlength="12" autocomplete="off" />
+      </label>
+      <div id="pinError" class="error"></div>
+      <div class="dialog-actions">
+        <button id="pinRemove" class="danger hidden">Remove PIN</button>
+        <span class="spacer"></span>
+        <button id="pinCancel" class="ghost">Cancel</button>
+        <button id="pinSave" class="primary">Save PIN</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+name: Build installers
+
+# Builds the Android debug APK (Ubuntu) and the Windows EXE installers
+# (windows runner), uploading both as workflow artifacts. Run manually from
+# the Actions tab (workflow_dispatch) or on every push to main.
+# NOTE: this workflow has not been run yet; first run may need small fixes.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  android:
+    name: Android APK (arm64 debug)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 36
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.2"
+
+      - name: Build debug APK (arm64)
+        working-directory: android
+        run: gradle :app:assembleArm64Debug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: multi-account-manager-android-arm64-debug-apk
+          path: android/app/build/outputs/apk/arm64/debug/*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows EXE (NSIS + portable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: pc/package-lock.json
+
+      - name: Install PC app dependencies
+        working-directory: pc
+        run: npm ci
+
+      - name: Build Windows installers
+        working-directory: pc
+        run: npm run dist:win
+
+      - name: Upload EXE installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: multi-account-manager-windows-exe
+          path: pc/dist/*.exe
+          if-no-files-found: error

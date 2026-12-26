@@ -1,0 +1,22 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('api', {
+  getState: () => ipcRenderer.invoke('state:get'),
+  onState: (callback) => ipcRenderer.on('state', (_e, state) => callback(state)),
+  unlock: (pin) => ipcRenderer.invoke('pin:unlock', pin),
+  setPin: (currentPin, newPin) => ipcRenderer.invoke('pin:set', { currentPin, newPin }),
+  removePin: (currentPin) => ipcRenderer.invoke('pin:remove', { currentPin }),
+  lock: () => ipcRenderer.invoke('app:lock'),
+  addAccount: (input) => ipcRenderer.invoke('accounts:add', input),
+  updateAccount: (id, input) => ipcRenderer.invoke('accounts:update', { id, input }),
+  deleteAccount: (id) => ipcRenderer.invoke('accounts:delete', id),
+  activateAccount: (id) => ipcRenderer.invoke('accounts:activate', id),
+  clearSession: (id) => ipcRenderer.invoke('accounts:clearSession', id),
+  back: () => ipcRenderer.invoke('nav:back'),
+  forward: () => ipcRenderer.invoke('nav:forward'),
+  reload: () => ipcRenderer.invoke('nav:reload'),
+  home: () => ipcRenderer.invoke('nav:home'),
+  openExternal: () => ipcRenderer.invoke('nav:openExternal'),
+});

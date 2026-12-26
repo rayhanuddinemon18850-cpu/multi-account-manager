@@ -1,0 +1,144 @@
+:root {
+  --sidebar-width: 300px;   /* must match SIDEBAR_WIDTH in main.js */
+  --toolbar-height: 52px;   /* must match TOOLBAR_HEIGHT in main.js */
+  --bg: #0f172a;
+  --panel: #16213a;
+  --panel-2: #1c2a4a;
+  --border: #2a3a5f;
+  --text: #e8eefc;
+  --muted: #93a4c4;
+  --accent: #7c5cff;
+  --accent-2: #5b8cff;
+  --danger: #ef4444;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+.hidden { display: none !important; }
+.muted { color: var(--muted); font-size: 13px; }
+.error { color: #fca5a5; font-size: 13px; min-height: 18px; margin-top: 6px; }
+.spacer { flex: 1; }
+
+button {
+  font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid transparent;
+  padding: 8px 14px; color: var(--text); background: var(--panel-2);
+}
+button:hover { filter: brightness(1.15); }
+button:disabled { opacity: 0.4; cursor: default; filter: none; }
+button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 600; }
+button.ghost { background: transparent; border-color: var(--border); color: var(--muted); }
+button.danger { background: transparent; border-color: var(--danger); color: #fca5a5; }
+button.wide { width: 100%; }
+.icon-btn { background: transparent; border: none; font-size: 17px; padding: 6px 9px; color: var(--muted); }
+.icon-btn:hover { color: var(--text); }
+
+input, select {
+  width: 100%; font: inherit; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 8px; padding: 9px 11px; outline: none;
+}
+input:focus, select:focus { border-color: var(--accent); }
+
+/* ---------- lock screen ---------- */
+.lock-screen {
+  position: fixed; inset: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(900px 600px at 50% 30%, #1e2b52, var(--bg));
+}
+.lock-card {
+  width: 340px; text-align: center; padding: 36px 32px;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+}
+.lock-card h1 { font-size: 20px; margin: 14px 0 6px; }
+.lock-card p { color: var(--muted); font-size: 14px; }
+.lock-card input { text-align: center; font-size: 20px; letter-spacing: 6px; margin: 14px 0 10px; }
+.lock-card button { width: 100%; }
+.lock-badge, .brand-badge {
+  width: 44px; height: 44px; margin: 0 auto; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff; font-weight: 800; font-size: 22px;
+}
+
+/* ---------- sidebar ---------- */
+#sidebar {
+  position: fixed; left: 0; top: 0; bottom: 0; width: var(--sidebar-width);
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 14px; background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: 11px; }
+.brand-badge { margin: 0; width: 38px; height: 38px; font-size: 19px; }
+.brand-name { font-weight: 700; line-height: 1.1; }
+.brand-sub { color: var(--muted); font-size: 12px; line-height: 1.1; }
+.brand .icon-btn { margin-left: auto; }
+
+.account-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.account-item {
+  display: flex; align-items: center; gap: 10px; text-align: left;
+  width: 100%; padding: 10px 11px; background: transparent;
+  border: 1px solid transparent; border-radius: 10px;
+}
+.account-item:hover { background: var(--panel-2); }
+.account-item.active { background: var(--panel-2); border-color: var(--accent); }
+.account-dot {
+  flex: none; width: 34px; height: 34px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-weight: 700; font-size: 14px;
+}
+.account-meta { flex: 1; min-width: 0; }
+.account-name { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.account-actions { display: none; gap: 2px; }
+.account-item:hover .account-actions { display: flex; }
+.account-actions button { padding: 4px 6px; font-size: 13px; background: transparent; color: var(--muted); }
+.account-actions button:hover { color: var(--text); }
+.list-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 22px 8px; }
+
+.sidebar-footer { display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------- toolbar + content ---------- */
+#toolbar {
+  position: fixed; left: var(--sidebar-width); right: 0; top: 0;
+  height: var(--toolbar-height);
+  display: flex; align-items: center; gap: 4px; padding: 0 12px;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.url-box {
+  flex: 1; min-width: 0; margin: 0 8px; padding: 7px 12px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 999px;
+  color: var(--muted); font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#placeholder {
+  position: fixed; left: var(--sidebar-width); right: 0;
+  top: var(--toolbar-height); bottom: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--bg);
+}
+.empty-state { max-width: 460px; text-align: center; padding: 24px; }
+.empty-state h2 { margin: 0 0 10px; }
+.empty-state p { color: var(--muted); line-height: 1.55; font-size: 14px; }
+
+/* ---------- dialogs ---------- */
+.dialog-backdrop {
+  position: fixed; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(4, 8, 20, 0.66);
+}
+.dialog {
+  width: 420px; max-width: calc(100vw - 40px);
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 16px; padding: 24px;
+}
+.dialog h2 { margin: 0 0 16px; font-size: 18px; }
+.dialog label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 13px; }
+.dialog label input, .dialog label select { margin-top: 5px; color: var(--text); }
+.dialog-actions { display: flex; align-items: center; gap: 9px; margin-top: 18px; }
+.dialog-actions .primary, .dialog-actions .ghost { min-width: 104px; }
