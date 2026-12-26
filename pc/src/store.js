@@ -57,7 +57,9 @@ function sanitizeIcon(value) {
 
 // Usage tracker (manual, per account): usagePercent is an integer 0-100
 // or null when not tracked; resetAt is an ISO date/time string or ''
-// when unset; usageNote is a short free-text status. All three sync
+// when unset; usageNote is a short free-text status. A second tracker
+// (extraUsagePercent/extraUsageNote) covers extra/referral tokens.
+// All of these sync
 // with the account list (see sync.js) — they are not secrets.
 function sanitizeUsagePercent(value) {
   if (value === null || value === undefined || value === '') return null;
@@ -104,6 +106,8 @@ class Store {
             usagePercent: sanitizeUsagePercent(a.usagePercent),
             resetAt: sanitizeResetAt(a.resetAt),
             usageNote: sanitizeUsageNote(a.usageNote),
+            extraUsagePercent: sanitizeUsagePercent(a.extraUsagePercent),
+            extraUsageNote: sanitizeUsageNote(a.extraUsageNote),
             lastUsedAt: a.lastUsedAt || '',
             updatedAt: a.updatedAt || a.createdAt || new Date(0).toISOString(),
           })),
@@ -143,7 +147,7 @@ class Store {
     return found ? { ...found } : null;
   }
 
-  addAccount({ name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote }) {
+  addAccount({ name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote, extraUsagePercent, extraUsageNote }) {
     const now = new Date().toISOString();
     const account = {
       id: crypto.randomUUID(),
@@ -160,6 +164,8 @@ class Store {
       usagePercent: sanitizeUsagePercent(usagePercent),
       resetAt: sanitizeResetAt(resetAt),
       usageNote: sanitizeUsageNote(usageNote),
+      extraUsagePercent: sanitizeUsagePercent(extraUsagePercent),
+      extraUsageNote: sanitizeUsageNote(extraUsageNote),
       lastUsedAt: '',
       createdAt: now,
       updatedAt: now,
@@ -171,7 +177,7 @@ class Store {
     return { ...account };
   }
 
-  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote }) {
+  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote, extraUsagePercent, extraUsageNote }) {
     const account = this.data.accounts.find((a) => a.id === id);
     if (!account) throw new Error('Account not found.');
     const next = {
@@ -188,6 +194,8 @@ class Store {
       usagePercent: sanitizeUsagePercent(usagePercent),
       resetAt: sanitizeResetAt(resetAt),
       usageNote: sanitizeUsageNote(usageNote),
+      extraUsagePercent: sanitizeUsagePercent(extraUsagePercent),
+      extraUsageNote: sanitizeUsageNote(extraUsageNote),
       updatedAt: new Date().toISOString(),
     };
     if (!next.name) throw new Error('Account name is required.');

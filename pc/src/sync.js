@@ -11,7 +11,8 @@
 // Only the account LIST is synced: id, name, service, url, group,
 // category (plus emailLabel, which is just a display label, the display
 // customization color/icon/pinned/working, the manual usage tracker
-// usagePercent/resetAt/usageNote, and updatedAt for merging).
+// usagePercent/resetAt/usageNote, the extra/referral-token tracker
+// extraUsagePercent/extraUsageNote, and updatedAt for merging).
 // Passwords, session cookies, browser storage and the local lastUsedAt
 // are NEVER written to the sync file — each device signs in separately
 // and keeps its own isolated sessions.
@@ -71,6 +72,8 @@ function toSyncAccount(account) {
     usagePercent: sanitizeUsagePercent(account.usagePercent),
     resetAt: sanitizeResetAt(account.resetAt),
     usageNote: String(account.usageNote || '').trim().slice(0, 80),
+    extraUsagePercent: sanitizeUsagePercent(account.extraUsagePercent),
+    extraUsageNote: String(account.extraUsageNote || '').trim().slice(0, 80),
     updatedAt: toIso(account.updatedAt || account.createdAt),
   };
 }
@@ -110,6 +113,12 @@ function fromSyncAccount(synced, local) {
     usageNote: synced.usageNote != null
       ? String(synced.usageNote).trim().slice(0, 80)
       : String((local && local.usageNote) || ''),
+    extraUsagePercent: 'extraUsagePercent' in synced
+      ? sanitizeUsagePercent(synced.extraUsagePercent)
+      : sanitizeUsagePercent(local && local.extraUsagePercent),
+    extraUsageNote: synced.extraUsageNote != null
+      ? String(synced.extraUsageNote).trim().slice(0, 80)
+      : String((local && local.extraUsageNote) || ''),
     lastUsedAt: (local && local.lastUsedAt) || '',
     createdAt: (local && local.createdAt) || toIso(synced.updatedAt),
     updatedAt: toIso(synced.updatedAt),
