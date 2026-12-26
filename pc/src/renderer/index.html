@@ -36,6 +36,13 @@
     <div id="accountList" class="account-list"></div>
 
     <div class="sidebar-footer">
+      <div id="updateBanner" class="update-banner hidden">
+        <div id="updateText" class="update-text"></div>
+        <div class="update-actions">
+          <button id="updateInstallBtn" class="primary">Download &amp; Install</button>
+          <button id="updateDismissBtn" class="ghost">Later</button>
+        </div>
+      </div>
       <button id="addBtn" class="primary wide">+ Add account</button>
       <div class="sync-box">
         <div class="sync-title">Google Drive sync</div>
@@ -48,6 +55,8 @@
       </div>
       <button id="settingsBtn" class="ghost wide">&#9881; Settings</button>
       <button id="pinBtn" class="ghost wide">PIN lock settings</button>
+      <button id="updateCheckBtn" class="ghost wide">Check for updates</button>
+      <div id="updateStatus" class="update-status"></div>
     </div>
   </aside>
 
@@ -166,6 +175,13 @@
       <label class="check-row">
         <input id="sShowEmail" type="checkbox" /> Show email label in list
       </label>
+      <label>Update URL (where the app checks for new versions)
+        <input id="sUpdateUrl" type="url" autocomplete="off" spellcheck="false" />
+      </label>
+      <p class="muted">Version <span id="sAppVersion"></span>. Updates are not
+         published yet, so checks will say they could not check until the
+         releases page is made public or a working link is pasted above.
+         Installing an update keeps your accounts and logins.</p>
       <p class="muted">Settings stay on this PC. Account color, icon letters,
          pin, working set and usage tracker sync with the account list.</p>
       <div class="dialog-actions">

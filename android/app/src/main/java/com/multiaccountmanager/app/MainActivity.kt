@@ -31,6 +31,12 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
@@ -272,6 +278,15 @@ class MainActivity : Activity() {
         }
         syncRow.addView(syncNowButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         layout.addView(syncRow)
+
+        layout.addView(Button(this).apply {
+            text = "Check for updates"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { checkForUpdates() }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
 
         layout.addView(Button(this).apply {
             text = "+  Add account"
@@ -709,6 +724,215 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // ------------------------------------------------------------ auto-update
+    // Checks the (editable) update URL for a newer GitHub release. The
+    // releases repo is not public yet, so until the owner publishes it the
+    // check simply reports it could not check. Installing downloads the
+    // APK asset and hands it to Android's installer, which installs over
+    // the current app — accounts and logged-in sessions are kept (never
+    // uninstall first). No tokens or secrets are used.
+
+    private fun currentVersionName(): String = try {
+        @Suppress("DEPRECATION")
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "0.0.0"
+    } catch (e: Exception) {
+        "0.0.0"
+    }
+
+    private fun parseVersion(value: String): List<Int>? {
+        val match = Regex("""^v?(\d+)\.(\d+)\.(\d+)""").find(value.trim()) ?: return null
+        return match.groupValues.drop(1).map { it.toInt() }
+    }
+
+    private fun isNewerVersion(latest: String, current: String): Boolean {
+        val a = parseVersion(latest) ?: return false
+        val b = parseVersion(current) ?: return false
+        for (i in 0..2) {
+            if (a[i] != b[i]) return a[i] > b[i]
+        }
+        return false
+    }
+
+    private fun httpGetText(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15000
+        conn.readTimeout = 15000
+        conn.setRequestProperty("User-Agent", "Multi-Account-Manager")
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        try {
+            if (conn.responseCode !in 200..299) {
+                throw Exception("HTTP " + conn.responseCode)
+            }
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun checkForUpdates() {
+        Toast.makeText(this, "Checking for updates...", Toast.LENGTH_SHORT).show()
+        val url = settings.updateUrl.ifBlank { DEFAULT_UPDATE_URL }
+        Thread {
+            try {
+                val release = JSONObject(httpGetText(url))
+                val tag = release.optString("tag_name").ifBlank { release.optString("name") }
+                val latest = parseVersion(tag)?.joinToString(".")
+                    ?: throw Exception("No version found")
+                val current = currentVersionName()
+                if (!isNewerVersion(latest, current)) {
+                    runOnUiThread {
+                        Toast.makeText(
+                            this, "You're up to date (v$current).", Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    return@Thread
+                }
+                var apkUrl = ""
+                var apkName = "Multi-Account-Manager.apk"
+                val assets = release.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(i) ?: continue
+                        val name = asset.optString("name")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            apkUrl = asset.optString("browser_download_url")
+                            apkName = name
+                            break
+                        }
+                    }
+                }
+                runOnUiThread { showUpdateDialog(latest, current, apkUrl, apkName) }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    Toast.makeText(
+                        this,
+                        "Could not check for updates. Updates may not be published yet.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun showUpdateDialog(
+        latest: String, current: String, apkUrl: String, apkName: String
+    ) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Update available")
+            .setMessage(
+                "Version v$latest is available (you have v$current). " +
+                    "Installing keeps your accounts and logins."
+            )
+            .setNegativeButton("Later", null)
+        if (apkUrl.isNotBlank()) {
+            builder.setPositiveButton("Download & Install") { _, _ ->
+                downloadAndInstallUpdate(apkUrl, apkName)
+            }
+        } else {
+            builder.setMessage(
+                "Version v$latest is available (you have v$current), " +
+                    "but no APK was attached to that release."
+            )
+        }
+        builder.show()
+    }
+
+    private fun downloadAndInstallUpdate(apkUrl: String, apkName: String) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(
+                this,
+                "Allow this app to install updates, then tap Check for updates again.",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName")
+                    )
+                )
+            } catch (e: Exception) { /* settings screen unavailable */ }
+            return
+        }
+        val progressText = TextView(this).apply {
+            text = "Downloading update..."
+            setPadding(dp(24), dp(20), dp(24), dp(8))
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Updating")
+            .setView(progressText)
+            .setCancelable(false)
+            .show()
+        Thread {
+            try {
+                val dir = File(cacheDir, "updates").apply { mkdirs() }
+                val safeName = apkName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val file = File(dir, safeName)
+                val conn = URL(apkUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = 30000
+                conn.readTimeout = 60000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "Multi-Account-Manager")
+                try {
+                    if (conn.responseCode !in 200..299) {
+                        throw Exception("HTTP " + conn.responseCode)
+                    }
+                    val total = conn.contentLengthLong
+                    var received = 0L
+                    var lastPercent = -1
+                    conn.inputStream.use { input ->
+                        FileOutputStream(file).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                received += read
+                                if (total > 0) {
+                                    val percent = (received * 100 / total).toInt()
+                                    if (percent != lastPercent) {
+                                        lastPercent = percent
+                                        runOnUiThread {
+                                            progressText.text =
+                                                "Downloading update... $percent%"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+                runOnUiThread {
+                    progress.dismiss()
+                    installApk(file)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    progress.dismiss()
+                    Toast.makeText(
+                        this, "Update download failed. Please try again.", Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun installApk(file: File) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Could not start the installer.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     // ------------------------------------------------------------ settings UI
 
     private fun labeledSpinner(
@@ -776,6 +1000,27 @@ class MainActivity : Activity() {
         }
         container.addView(showEmailBox)
         container.addView(TextView(this).apply {
+            text = "Update URL (where the app checks for new versions)"
+            setTextColor(muted)
+            setPadding(0, dp(12), 0, 0)
+        })
+        val updateUrlInput = EditText(this).apply {
+            hint = DEFAULT_UPDATE_URL
+            setText(settings.updateUrl)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(false)
+        }
+        container.addView(updateUrlInput)
+        container.addView(TextView(this).apply {
+            text = "Version " + currentVersionName() + ". Updates are not published yet, " +
+                "so checks will say they could not check until the releases page is made " +
+                "public or a working link is pasted above. Installing an update keeps " +
+                "your accounts and logins."
+            setTextColor(muted)
+            textSize = 12f
+            setPadding(0, dp(10), 0, 0)
+        })
+        container.addView(TextView(this).apply {
             text = "Settings stay on this phone. Account color, icon letters, pin, working set and usage tracker sync with the account list."
             setTextColor(muted)
             textSize = 12f
@@ -795,6 +1040,7 @@ class MainActivity : Activity() {
                         density = listOf("comfortable", "compact")[densitySpinner.selectedItemPosition],
                         fontSize = listOf(13, 15, 17, 18)[fontSpinner.selectedItemPosition],
                         showEmail = showEmailBox.isChecked,
+                        updateUrl = updateUrlInput.text.toString(),
                     )
                 )
             }

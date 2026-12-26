@@ -11,6 +11,7 @@ const path = require('path');
 const { Store } = require('./store');
 const { PRESETS } = require('./presets');
 const { syncWithFolder } = require('./sync');
+const { checkForUpdate, downloadFile } = require('./update');
 
 const TOOLBAR_HEIGHT = 52;
 // Sidebar width is a user setting (220-420); the renderer mirrors it in
@@ -24,6 +25,8 @@ let store = null;
 let unlocked = false;
 let activeAccountId = null;
 let dialogOpen = false;
+let pendingUpdate = null; // { latestVersion, downloadUrl, fileName } when newer
+let updateBusy = false;
 // id -> { view, url, title, canGoBack, canGoForward, loading }
 const accountViews = new Map();
 
@@ -68,6 +71,7 @@ function sendState() {
     settings: store.getSettings(),
     sync: store.getSyncState(),
     presets: PRESETS,
+    appVersion: app.getVersion(),
     activeAccountId,
     active: entry
       ? {
@@ -184,6 +188,52 @@ function autoSync() {
   }
 }
 
+
+// ---- auto-update -------------------------------------------------------
+// Checks the (editable) update URL for a newer GitHub release. The
+// releases repo is not public yet, so until the owner publishes it the
+// startup check fails silently and a manual check reports it could not
+// check. Installing downloads the Setup EXE and launches it, then quits
+// so the installer can overwrite the app in place — accounts and logged-in
+// sessions live in userData and are preserved (never uninstall first).
+function sendUpdate(payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('update', payload);
+  }
+}
+
+async function runUpdateCheck(manual) {
+  if (updateBusy) return { status: 'busy' };
+  updateBusy = true;
+  try {
+    const result = await checkForUpdate(store.getSettings().updateUrl, app.getVersion());
+    if (result.updateAvailable) {
+      pendingUpdate = result;
+      sendUpdate({
+        status: 'available',
+        version: result.latestVersion,
+        currentVersion: result.currentVersion,
+        canInstall: Boolean(result.downloadUrl),
+      });
+      return { status: 'available', version: result.latestVersion };
+    }
+    pendingUpdate = null;
+    if (manual) sendUpdate({ status: 'uptodate', version: result.currentVersion });
+    return { status: 'uptodate', version: result.currentVersion };
+  } catch (err) {
+    const message = String((err && err.message) || err);
+    if (manual) sendUpdate({ status: 'error', message });
+    return { status: 'error', message };
+  } finally {
+    updateBusy = false;
+  }
+}
+
+function scheduleStartupUpdateCheck() {
+  // Non-blocking, shortly after the window/unlock so startup stays fast.
+  setTimeout(() => { if (unlocked) runUpdateCheck(false); }, 3000);
+}
+
 function registerIpc() {
   ipcMain.handle('state:get', () => {
     sendState();
@@ -194,6 +244,7 @@ function registerIpc() {
     if (!store.hasPin() || store.verifyPin(pin)) {
       unlocked = true;
       autoSync();
+      scheduleStartupUpdateCheck();
       layoutActiveView();
       sendState();
       return { ok: true };
@@ -360,6 +411,45 @@ function registerIpc() {
     return { ok: true };
   });
 
+  ipcMain.handle('update:check', async () => {
+    requireUnlocked();
+    return runUpdateCheck(true);
+  });
+
+  ipcMain.handle('update:install', async () => {
+    requireUnlocked();
+    if (!pendingUpdate || !pendingUpdate.downloadUrl) {
+      throw new Error('No update download is available. Check for updates first.');
+    }
+    if (updateBusy) throw new Error('An update is already in progress.');
+    updateBusy = true;
+    try {
+      const safeName = path.basename(pendingUpdate.fileName || 'Multi-Account-Manager-Setup.exe')
+        .replace(/[^A-Za-z0-9._-]/g, '_');
+      const dest = path.join(app.getPath('temp'), 'MultiAccountManagerUpdate', safeName);
+      let lastPercent = -1;
+      await downloadFile(pendingUpdate.downloadUrl, dest, (received, total) => {
+        const percent = total > 0 ? Math.floor((received / total) * 100) : -1;
+        if (percent !== lastPercent) {
+          lastPercent = percent;
+          sendUpdate({ status: 'downloading', version: pendingUpdate.latestVersion, percent });
+        }
+      });
+      sendUpdate({ status: 'installing', version: pendingUpdate.latestVersion });
+      const openError = await shell.openPath(dest);
+      if (openError) throw new Error('Could not start the installer: ' + openError);
+      // Quit so the installer can overwrite the running app. Account data
+      // and sessions are in userData and are kept by installing over.
+      setTimeout(() => app.quit(), 800);
+      return { ok: true };
+    } catch (err) {
+      sendUpdate({ status: 'error', message: String((err && err.message) || err) });
+      throw err;
+    } finally {
+      updateBusy = false;
+    }
+  });
+
   const activeWebContents = () => {
     requireUnlocked();
     const entry = activeAccountId ? accountViews.get(activeAccountId) : null;
@@ -422,6 +512,7 @@ app.whenReady().then(() => {
   registerIpc();
   if (unlocked) autoSync();
   createWindow();
+  if (unlocked) scheduleStartupUpdateCheck();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

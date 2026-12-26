@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Lets the user install an update APK downloaded by the app itself.
+         Android still asks the user to allow installs from this app. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -22,13 +25,47 @@
             </intent-filter>
         </activity>
 
-        <!-- GeckoView 159 declares gpu/socket/rdd/utility child services itself;
-             only the tab service is declared here. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- GeckoView runs web content in separate processes; these service
+             declarations are required by GeckoView. -->
         <service
             android:name="org.mozilla.gecko.process.GeckoChildProcessServices$tab"
             android:enabled="true"
             android:exported="false"
             android:isolatedProcess="false"
             android:process=":tab" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$gpu"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":gpu" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$socket"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":socket" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$rdd"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":rdd" />
+        <service
+            android:name="org.mozilla.gecko.process.GeckoChildProcessServices$utility"
+            android:enabled="true"
+            android:exported="false"
+            android:isolatedProcess="false"
+            android:process=":utility" />
     </application>
 </manifest>

@@ -6,7 +6,7 @@ const ACCENT_COLORS = ['#7c5cff', '#2563eb', '#0ea5a4', '#16a34a', '#d97706', '#
 const DEFAULT_SETTINGS = {
   theme: 'system', accent: ACCENT_COLORS[0], sort: 'pinned',
   density: 'comfortable', fontSize: 14, sidebarWidth: 300,
-  showEmail: true, collapsedGroups: [],
+  showEmail: true, collapsedGroups: [], updateUrl: '',
 };
 
 let state = {
@@ -592,6 +592,8 @@ function fillSettingsDialog() {
   $('sSidebarWidth').value = s.sidebarWidth;
   $('sSidebarVal').textContent = s.sidebarWidth;
   $('sShowEmail').checked = s.showEmail;
+  $('sUpdateUrl').value = s.updateUrl || '';
+  $('sAppVersion').textContent = state.appVersion || '';
   renderSwatches('sAccentRow', ACCENT_COLORS, s.accent, false, async (color) => {
     await window.api.updateSettings({ accent: color });
     fillSettingsDialog();
@@ -612,6 +614,10 @@ $('sTheme').addEventListener('change', () => window.api.updateSettings({ theme: 
 $('sSort').addEventListener('change', () => window.api.updateSettings({ sort: $('sSort').value }));
 $('sDensity').addEventListener('change', () => window.api.updateSettings({ density: $('sDensity').value }));
 $('sShowEmail').addEventListener('change', () => window.api.updateSettings({ showEmail: $('sShowEmail').checked }));
+$('sUpdateUrl').addEventListener('change', async () => {
+  await window.api.updateSettings({ updateUrl: $('sUpdateUrl').value });
+  fillSettingsDialog(); // show the saved (or reset-to-default) link
+});
 $('sFontSize').addEventListener('input', () => {
   $('sFontSizeVal').textContent = $('sFontSize').value;
   window.api.updateSettings({ fontSize: Number($('sFontSize').value) });
@@ -687,6 +693,60 @@ $('forwardBtn').addEventListener('click', () => window.api.forward());
 $('reloadBtn').addEventListener('click', () => window.api.reload());
 $('homeBtn').addEventListener('click', () => window.api.home());
 $('externalBtn').addEventListener('click', () => window.api.openExternal());
+
+// ---- auto-update banner / check button ----
+function showUpdateBanner(text, canInstall) {
+  $('updateText').textContent = text;
+  $('updateInstallBtn').classList.toggle('hidden', !canInstall);
+  $('updateInstallBtn').disabled = false;
+  $('updateBanner').classList.remove('hidden');
+}
+window.api.onUpdate((info) => {
+  if (!info) return;
+  if (info.status === 'available') {
+    $('updateStatus').textContent = '';
+    showUpdateBanner(
+      'Update available: v' + info.version + ' (you have v' + info.currentVersion +
+      '). Installing keeps your accounts and logins.',
+      info.canInstall !== false);
+    if (info.canInstall === false) {
+      $('updateText').textContent += ' No installer was attached to that release.';
+    }
+  } else if (info.status === 'downloading') {
+    showUpdateBanner(
+      'Downloading update v' + info.version +
+      (info.percent >= 0 ? '... ' + info.percent + '%' : '...'), false);
+  } else if (info.status === 'installing') {
+    showUpdateBanner('Starting the installer. The app will close so it can update.', false);
+  } else if (info.status === 'uptodate') {
+    $('updateStatus').textContent = "You're up to date (v" + info.version + ').';
+  } else if (info.status === 'error') {
+    $('updateStatus').textContent = 'Could not check for updates. ' + (info.message || '');
+  }
+});
+$('updateDismissBtn').addEventListener('click', () => {
+  $('updateBanner').classList.add('hidden');
+});
+$('updateInstallBtn').addEventListener('click', async () => {
+  $('updateInstallBtn').disabled = true;
+  try { await window.api.installUpdate(); }
+  catch (_) { $('updateInstallBtn').disabled = false; /* message via onUpdate */ }
+});
+$('updateCheckBtn').addEventListener('click', async () => {
+  $('updateCheckBtn').disabled = true;
+  $('updateStatus').textContent = 'Checking for updates...';
+  try {
+    const result = await window.api.checkForUpdates();
+    if (result && result.status === 'busy') {
+      $('updateStatus').textContent = 'An update check is already running.';
+    }
+    // available / up to date / error are shown by onUpdate above.
+  } catch (err) {
+    $('updateStatus').textContent = 'Could not check for updates.';
+  } finally {
+    $('updateCheckBtn').disabled = false;
+  }
+});
 
 window.api.onState((next) => {
   state = next;

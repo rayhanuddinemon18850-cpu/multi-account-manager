@@ -143,6 +143,9 @@ data class Account(
  * sort: pinned|name|recent|reset|usage; density: comfortable|compact;
  * fontSize: base text size in sp (13-18).
  */
+const val DEFAULT_UPDATE_URL =
+    "https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager-releases/releases/latest"
+
 data class AppSettings(
     var theme: String = "system",
     var accent: String = "#7c5cff",
@@ -150,6 +153,10 @@ data class AppSettings(
     var density: String = "comfortable",
     var fontSize: Int = 15,
     var showEmail: Boolean = true,
+    // Auto-update check link (local only, editable in Settings). The
+    // releases repo is not public yet, so checks fail quietly until the
+    // owner publishes it or pastes a working link here.
+    var updateUrl: String = DEFAULT_UPDATE_URL,
 ) {
     fun sanitized(): AppSettings = AppSettings(
         theme = if (theme in listOf("system", "dark", "light")) theme else "system",
@@ -158,6 +165,13 @@ data class AppSettings(
         density = if (density in listOf("comfortable", "compact")) density else "comfortable",
         fontSize = fontSize.coerceIn(13, 18),
         showEmail = showEmail,
+        updateUrl = updateUrl.trim().take(500).let {
+            when {
+                it.isEmpty() -> DEFAULT_UPDATE_URL
+                it.startsWith("https://") || it.startsWith("http://") -> it
+                else -> DEFAULT_UPDATE_URL
+            }
+        },
     )
 }
 
@@ -240,6 +254,7 @@ class AccountStore(context: Context) {
         density = prefs.getString("set_density", "comfortable") ?: "comfortable",
         fontSize = prefs.getInt("set_font_size", 15),
         showEmail = prefs.getBoolean("set_show_email", true),
+        updateUrl = prefs.getString("set_update_url", DEFAULT_UPDATE_URL) ?: DEFAULT_UPDATE_URL,
     ).sanitized()
 
     fun saveSettings(settings: AppSettings) {
@@ -251,6 +266,7 @@ class AccountStore(context: Context) {
             .putString("set_density", s.density)
             .putInt("set_font_size", s.fontSize)
             .putBoolean("set_show_email", s.showEmail)
+            .putString("set_update_url", s.updateUrl)
             .apply()
     }
 

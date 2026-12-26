@@ -8,6 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { DEFAULT_UPDATE_URL } = require('./update');
 
 const ACCENT_COLORS = ['#7c5cff', '#2563eb', '#0ea5a4', '#16a34a', '#d97706', '#dc2626', '#db2777', '#64748b'];
 
@@ -21,6 +22,10 @@ function defaultSettings() {
     sidebarWidth: 300, // px, 220-420
     showEmail: true,
     collapsedGroups: [],
+    // Auto-update check link (local only, editable in Settings). The
+    // releases repo is not public yet, so checks fail quietly until the
+    // owner publishes it or pastes a working link here.
+    updateUrl: DEFAULT_UPDATE_URL,
   };
 }
 
@@ -41,6 +46,12 @@ function sanitizeSettings(input, base) {
   if (typeof src.showEmail === 'boolean') out.showEmail = src.showEmail;
   if (Array.isArray(src.collapsedGroups)) {
     out.collapsedGroups = [...new Set(src.collapsedGroups.map((g) => String(g)))];
+  }
+  if (typeof src.updateUrl === 'string') {
+    const url = src.updateUrl.trim().slice(0, 500);
+    // Empty resets to the default link; only http(s) links are kept.
+    out.updateUrl = url === '' ? DEFAULT_UPDATE_URL
+      : (/^https?:\/\//i.test(url) ? url : out.updateUrl);
   }
   return out;
 }
