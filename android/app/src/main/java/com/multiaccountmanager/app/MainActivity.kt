@@ -1,6 +1,8 @@
 package com.multiaccountmanager.app
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -59,6 +61,8 @@ class MainActivity : Activity() {
     private lateinit var urlLabel: TextView
     private lateinit var backButton: Button
     private lateinit var forwardButton: Button
+    private lateinit var syncStatusLabel: TextView
+    private lateinit var syncNowButton: Button
 
     private val bg = Color.parseColor("#0F172A")
     private val panel = Color.parseColor("#16213A")
@@ -80,6 +84,7 @@ class MainActivity : Activity() {
         root.addView(browserScreen, matchParent())
         setContentView(root)
         refreshList()
+        runSync(showResult = false) // pull latest account list on start
     }
 
     // ---------------------------------------------------------------- list UI
@@ -134,6 +139,29 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ))
 
+        syncStatusLabel = TextView(this).apply {
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(dp(2), dp(10), dp(2), dp(6))
+        }
+        layout.addView(syncStatusLabel)
+        val syncRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        syncRow.addView(Button(this).apply {
+            text = "Choose Drive folder"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { pickSyncFolder() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { rightMargin = dp(8) })
+        syncNowButton = Button(this).apply {
+            text = "Sync now"
+            setTextColor(textColor)
+            background = rounded(panel, border)
+            setOnClickListener { runSync(showResult = true) }
+        }
+        syncRow.addView(syncNowButton, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        layout.addView(syncRow)
+
         layout.addView(Button(this).apply {
             text = "+  Add account"
             setTextColor(Color.WHITE)
@@ -157,6 +185,19 @@ class MainActivity : Activity() {
 
     private fun refreshList() {
         if (!::accountListView.isInitialized) return
+        if (::syncStatusLabel.isInitialized) {
+            val folder = store.syncFolderUri
+            syncNowButton.isEnabled = folder != null
+            syncStatusLabel.text = if (folder == null) {
+                "Google Drive sync: no folder chosen. Account list only - passwords/sessions never sync."
+            } else {
+                val last = store.lastSyncAt
+                "Google Drive sync folder chosen." +
+                    if (last > 0) " Last synced " + java.text.DateFormat.getDateTimeInstance()
+                        .format(java.util.Date(last)) + "."
+                    else " Tap Sync now."
+            }
+        }
         val visible = visibleAccounts().sortedWith(
             compareBy<Account> { it.group.lowercase() }.thenBy { it.name.lowercase() }
         )
@@ -293,6 +334,7 @@ class MainActivity : Activity() {
                         accounts.add(account)
                         store.save(accounts)
                         refreshList()
+                        runSync(showResult = false)
                         openAccount(account)
                     }
                     else -> {
@@ -301,8 +343,10 @@ class MainActivity : Activity() {
                         existing.emailLabel = emailInput.text.toString().trim()
                         existing.startUrl = url
                         existing.group = groupInput.text.toString().trim()
+                        existing.updatedAt = System.currentTimeMillis()
                         store.save(accounts)
                         refreshList()
+                        runSync(showResult = false)
                     }
                 }
             }
@@ -330,10 +374,73 @@ class MainActivity : Activity() {
                 clearSession(account)
                 accounts.remove(account)
                 store.save(accounts)
+                val tombstones = store.loadTombstones()
+                tombstones.removeAll { it.id == account.id }
+                tombstones.add(Tombstone(account.id, System.currentTimeMillis()))
+                store.saveTombstones(tombstones)
                 if (currentAccount?.id == account.id) showList()
                 refreshList()
+                runSync(showResult = false)
             }
             .show()
+    }
+
+    // ------------------------------------------------------- Drive sync
+
+    private fun pickSyncFolder() {
+        // Storage Access Framework: user picks the (separate) Google Drive
+        // folder. No OAuth client secret; Drive app does the syncing.
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+            )
+        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(intent, REQUEST_SYNC_FOLDER)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SYNC_FOLDER || resultCode != RESULT_OK) return
+        val treeUri: Uri = data?.data ?: return
+        try {
+            DriveFolderSync.rememberFolder(this, store, treeUri)
+            toast("Sync folder chosen. Syncing account list...")
+            refreshList()
+            runSync(showResult = true)
+        } catch (e: Exception) {
+            toast("Could not use that folder: ${e.message}")
+        }
+    }
+
+    /** Background sync; silently skipped until a folder is chosen. */
+    private fun runSync(showResult: Boolean) {
+        if (store.syncFolderUri == null) {
+            if (showResult) toast("Choose a Google Drive sync folder first.")
+            return
+        }
+        Thread {
+            try {
+                val removedIds = DriveFolderSync.syncNow(this, store, accounts)
+                runOnUiThread {
+                    for (id in removedIds) {
+                        sessions.remove(id)?.close()
+                        ensureRuntime().storageController.clearDataForSessionContext(id)
+                        if (currentAccount?.id == id) showList()
+                    }
+                    refreshList()
+                    if (showResult) toast("Synced ${accounts.size} account(s).")
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    refreshList()
+                    if (showResult) toast("Sync failed: ${e.message}")
+                }
+            }
+        }.start()
     }
 
     // ------------------------------------------------------------- browser UI
@@ -500,4 +607,8 @@ class MainActivity : Activity() {
 
     private fun toast(message: String) =
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+
+    companion object {
+        private const val REQUEST_SYNC_FOLDER = 4711
+    }
 }
