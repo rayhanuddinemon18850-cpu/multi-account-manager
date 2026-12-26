@@ -178,7 +178,7 @@ async function scanForResetTime(accountId) {
   resetScanBusy = true;
   try {
     const text = await entry.view.webContents.executeJavaScript(
-      'document.body ? document.body.innerText.slice(0, 20000) : ""', true);
+      'document.body ? (document.body.innerText.slice(0,5000)+" "+document.body.innerText.slice(-15000)) : ""', true);
     const iso = parseResetFromText(text);
     if (!iso) return;
     const account = store.getAccount(accountId);
@@ -193,7 +193,7 @@ async function scanForResetTime(accountId) {
 }
 // Limit messages appear without a page load (in-page), so also rescan
 // the active account once a minute.
-setInterval(() => { if (activeAccountId) scanForResetTime(activeAccountId); }, 60000);
+setInterval(async () => { for (const id of accountViews.keys()) await scanForResetTime(id); }, 30000);
 
 // Auto Working detection: every few seconds scan every OPEN account
 // page (background ones included) for generating indicators — a Stop
