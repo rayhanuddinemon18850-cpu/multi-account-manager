@@ -1301,7 +1301,7 @@ class MainActivity : Activity() {
     // GitHub's unauthenticated API allows only 60 requests/hour per IP,
     // so shared IPs hit HTTP 403/429. Fallback: github.com/.../releases/
     // latest redirects to .../releases/tag/vX.Y.Z — the tag is enough,
-    // and the APK asset name is fixed (app-arm64-debug.apk).
+    // and the APK asset name is fixed (Multi-Account-Manager-Android.apk).
     private fun fallbackRepo(url: String): Pair<String, String>? {
         val m = Regex("""api\.github\.com/repos/([^/]+)/([^/]+)/releases/latest""")
             .find(url) ?: return null
@@ -1333,7 +1333,7 @@ class MainActivity : Activity() {
                 }
                 return
             }
-            val apkName = "app-arm64-debug.apk"
+            val apkName = "Multi-Account-Manager-Android.apk"
             val apkUrl = "https://github.com/$owner/$repo/releases/download/" +
                 "v$latest/$apkName"
             runOnUiThread { showUpdateDialog(latest, current, apkUrl, apkName) }
