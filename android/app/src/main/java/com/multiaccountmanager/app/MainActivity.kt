@@ -500,6 +500,31 @@ class MainActivity : Activity() {
         }
     }
 
+    // "Reset 11:30 PM · in 2h 15m" — clock time + countdown under the name.
+    private fun resetLine(resetAt: Long): String {
+        if (resetAt <= 0) return ""
+        val clock = SimpleDateFormat("h:mm a", Locale.getDefault())
+            .format(java.util.Date(resetAt))
+        val diff = resetAt - System.currentTimeMillis()
+        if (diff <= 0) return "Reset done · $clock"
+        val minutes = diff / 60000
+        val days = minutes / 1440
+        val hours = (minutes % 1440) / 60
+        val mins = minutes % 60
+        val left = when {
+            days > 0 -> "${days}d ${hours}h"
+            hours > 0 -> "${hours}h ${mins}m"
+            else -> "${maxOf(1L, mins)}m"
+        }
+        val sameDay = SimpleDateFormat("yyyyMMdd", Locale.getDefault())
+            .format(java.util.Date(resetAt)) ==
+            SimpleDateFormat("yyyyMMdd", Locale.getDefault())
+                .format(java.util.Date())
+        val day = if (sameDay) "" else SimpleDateFormat("EEE ", Locale.getDefault())
+            .format(java.util.Date(resetAt))
+        return "Reset $day$clock · in $left"
+    }
+
     private fun compareAccounts(a: Account, b: Account): Int =
         if (settings.sort == "reset") {
             val aHas = a.resetAt > 0
@@ -773,18 +798,24 @@ class MainActivity : Activity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dp(7) })
         }
-        if (waiting) {
+        if (account.working) {
+            // Only accounts actually working get this badge (pulsing dot).
             nameRow.addView(TextView(this).apply {
-                text = "Working"
+                text = "● Working"
                 textSize = (settings.fontSize - 4).toFloat()
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor("#1D4ED8"))
+                setTextColor(Color.parseColor("#15803D"))
                 gravity = Gravity.CENTER
                 setPadding(dp(8), dp(3), dp(8), dp(3))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(999).toFloat()
-                    setColor(Color.parseColor("#DBEAFE"))
+                    setColor(Color.parseColor("#DCFCE7"))
                 }
+                startAnimation(android.view.animation.AlphaAnimation(1f, 0.45f).apply {
+                    duration = 700
+                    repeatMode = android.view.animation.Animation.REVERSE
+                    repeatCount = android.view.animation.Animation.INFINITE
+                })
             }, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { leftMargin = dp(7) })
@@ -803,13 +834,28 @@ class MainActivity : Activity() {
             ).apply { leftMargin = dp(7) })
         }
         meta.addView(nameRow)
+        // Reset time line: always on the card, tap to quick-set.
+        val rLine = resetLine(account.resetAt)
+        meta.addView(TextView(this).apply {
+            text = if (rLine.isNotEmpty()) "⏰ $rLine" else "⏰ Set reset time"
+            textSize = (settings.fontSize - 2).toFloat()
+            setTypeface(typeface, if (rLine.isNotEmpty()) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(when {
+                rLine.startsWith("Reset done") -> Color.parseColor("#16A34A")
+                rLine.isNotEmpty() -> Color.parseColor("#D97706")
+                else -> muted
+            })
+            if (rLine.isEmpty()) alpha = 0.75f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(1), 0, dp(1))
+            setOnClickListener { showQuickResetDialog(account) }
+        })
         if (dualUsage) {
             // Compact dual tracker (mockup): one line, then two thin bars.
             val countdown = resetCountdown(account.resetAt)
             meta.addView(TextView(this).apply {
-                text = "Free $percent%" +
-                    (if (countdown.isNotEmpty()) " - $countdown" else "") +
-                    "  |  Referral $extraPercent%"
+                text = "Free $percent%  |  Referral $extraPercent%"
                 textSize = (settings.fontSize - 2).toFloat()
                 setTextColor(muted)
                 maxLines = 1
@@ -830,7 +876,6 @@ class MainActivity : Activity() {
                     if (settings.showEmail && account.emailLabel.isNotEmpty()) {
                         "${preset.name} - ${account.emailLabel}"
                     } else preset.name,
-                    resetCountdown(account.resetAt),
                     formatUsageTime(account.totalUsageMs),
                     account.usageNote
                 ).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -861,7 +906,7 @@ class MainActivity : Activity() {
         row.addView(meta, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         // Quick Working toggle, always visible on the card.
         row.addView(Button(this).apply {
-            text = if (account.working) "● Working" else "○ Work"
+            text = if (account.working) "Stop" else "○ Work"
             textSize = (settings.fontSize - 3).toFloat()
             setTextColor(if (account.working) Color.parseColor("#1D4ED8") else muted)
             background = rounded(
@@ -879,6 +924,51 @@ class MainActivity : Activity() {
         return row
     }
 
+    private fun setResetAt(account: Account, millis: Long) {
+        account.resetAt = millis
+        account.updatedAt = System.currentTimeMillis()
+        store.save(accounts)
+        refreshList()
+        runSync(showResult = false)
+    }
+
+    // Quick reset-time picker from the card clock: presets (Claude free
+    // limit is about +5h), manual date/time, or clear.
+    private fun showQuickResetDialog(account: Account) {
+        val now = System.currentTimeMillis()
+        val items = arrayOf(
+            "Reset in 1 hour", "Reset in 3 hours", "Reset in 5 hours",
+            "Pick date / time...", "Clear reset time"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Reset time — ${account.name}")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> setResetAt(account, now + 3600000L)
+                    1 -> setResetAt(account, now + 3 * 3600000L)
+                    2 -> setResetAt(account, now + 5 * 3600000L)
+                    3 -> {
+                        val cal = Calendar.getInstance().apply {
+                            if (account.resetAt > 0) timeInMillis = account.resetAt
+                        }
+                        DatePickerDialog(this, { _, y, mo, d ->
+                            TimePickerDialog(this, { _, h, mi ->
+                                val picked = Calendar.getInstance().apply {
+                                    set(y, mo, d, h, mi, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }
+                                setResetAt(account, picked.timeInMillis)
+                            }, cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE), false).show()
+                        }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH),
+                            cal.get(Calendar.DAY_OF_MONTH)).show()
+                    }
+                    4 -> setResetAt(account, 0L)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun toggleWorking(account: Account) {
         account.working = !account.working
         account.updatedAt = System.currentTimeMillis()
@@ -892,20 +982,21 @@ class MainActivity : Activity() {
         val workLabel = if (account.working) "Remove from working set" else "Add to working set"
         AlertDialog.Builder(this)
             .setTitle(account.name)
-            .setItems(arrayOf("Open", workLabel, pinLabel, "Edit", "Clear session / log out", "Delete")) { _, which ->
+            .setItems(arrayOf("Open", workLabel, "Set reset time", pinLabel, "Edit", "Clear session / log out", "Delete")) { _, which ->
                 when (which) {
                     0 -> openAccount(account)
                     1 -> toggleWorking(account)
-                    2 -> {
+                    2 -> showQuickResetDialog(account)
+                    3 -> {
                         account.pinned = !account.pinned
                         account.updatedAt = System.currentTimeMillis()
                         store.save(accounts)
                         refreshList()
                         runSync(showResult = false)
                     }
-                    3 -> showAccountDialog(account)
-                    4 -> confirmClearSession(account)
-                    5 -> confirmDelete(account)
+                    4 -> showAccountDialog(account)
+                    5 -> confirmClearSession(account)
+                    6 -> confirmDelete(account)
                 }
             }
             .show()
@@ -1611,7 +1702,7 @@ class MainActivity : Activity() {
         val withReset = accounts.filter { it.resetAt > 0 }
             .sortedBy { it.resetAt }
         val message = if (withReset.isEmpty()) {
-            "No accounts have a limit reset time yet. Edit an account to set usage % and reset time."
+            "No accounts have a limit reset time yet. Tap the clock on an account card to set one."
         } else withReset.joinToString("\n\n") { account ->
             account.name +
                 (account.usagePercent?.let { " · $it% used" } ?: "") +
