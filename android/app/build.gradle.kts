@@ -21,8 +21,8 @@ android {
         applicationId = "com.multiaccountmanager.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 113
-        versionName = "1.1.3"
+        versionCode = 114
+        versionName = "1.1.4"
     }
 
     flavorDimensions += "abi"
