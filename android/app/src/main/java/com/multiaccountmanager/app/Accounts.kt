@@ -90,6 +90,7 @@ data class Account(
         .put("extraUsagePercent", extraUsagePercent ?: JSONObject.NULL)
         .put("extraUsageNote", extraUsageNote)
         .put("lastUsedAt", lastUsedAt)
+        .put("totalUsageMs", totalUsageMs)
         .put("updatedAt", updatedAt)
 
     companion object {

@@ -206,8 +206,10 @@ long-press → Pin to top) and sync with the list.
 
 ## Updates (auto-update check)
 
-Current version: **1.1.1** (PC `pc/package.json`, Android `versionName`
-1.1.1 / `versionCode` 111).
+Current version: **1.1.2** (PC `pc/package.json`, Android `versionName`
+1.1.2 / `versionCode` 112). v1.1.2 adds the app icon (Android + PC)
+and a polished Android home screen: service filter chips, account
+count, prominent sync card and a proper empty state.
 
 The repository and its releases are **public**:
 <https://github.com/rayhanuddinemon18850-cpu/multi-account-manager/releases>.
