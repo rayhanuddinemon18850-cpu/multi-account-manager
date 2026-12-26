@@ -80,7 +80,9 @@ Drive itself syncs the folder:
 
 What syncs: `id`, `name`, `service`, `url`, `group`, `category` (same as
 group), the email *label*, the display customization (`color`, `icon`
-letters, `pinned`), and `updatedAt`. What never syncs: passwords
+letters, `pinned`, `working`), the manual usage tracker (`usagePercent`,
+`resetAt`, `usageNote`), the extra/referral-token tracker
+(`extraUsagePercent`, `extraUsageNote`), and `updatedAt`. What never syncs: passwords
 (none are stored), session cookies, browser storage, the per-device
 last-used time, or appearance settings — you still sign in once per
 device, and each device keeps its own isolated sessions.
@@ -92,7 +94,9 @@ only, applied immediately on PC:
 
 - Theme: System / Dark / Light
 - Accent color (8 choices)
-- Sort accounts: Pinned first / Name (A-Z) / Recently used
+- Sort accounts: Pinned first / Name (A-Z) / Recently used /
+  Reset soonest / Usage lowest (accounts without a reset time or usage
+  value sort last in those two modes)
 - List density: Comfortable / Compact
 - Font size (PC slider 12-18px; Android Small/Medium/Large/Extra large)
 - Sidebar width slider (PC only, 220-420px)
@@ -102,8 +106,41 @@ only, applied immediately on PC:
 
 - Icon color (Auto = service color, or pick one)
 - Custom icon letters (max 2; blank = initials from the name)
-- Pin/favorite: pinned accounts sit in a **★ Pinned** section on top
+- Pin/favorite: pinned accounts sit in a **★ Pinned** section near the top
   (PC: star button on the row; Android: long-press → Pin to top)
+- **Working set** — mark the accounts you are actually working with now
+  (e.g. 3 of your 5 Claude accounts): the **○ Work / ● Working** pill on
+  each card toggles it (also a checkbox in Add/Edit; Android long-press
+  too), and the flag syncs. Working accounts leave their group: while
+  their reset is still ahead they sit in an **⏳ Working — waiting for
+  reset** section (soonest reset first, countdown on the card), and when
+  the reset time arrives they move up into **▶ Ready to continue** —
+  click/tap that exact account to continue, no guessing. Accounts not
+  in the working set stay in their pinned/group sections, dimmed while
+  a working set exists, and never enter Ready even if an old reset time
+  has passed.
+- **Usage tracker** (manual — the app cannot read a service's real
+  usage): usage percent (0-100, blank = not tracked), reset date/time,
+  and a short note/status. Each account card shows the percent at the
+  top right and a professional segmented bar under the name (20 ticks,
+  5% each; green under 70%, orange 70-89%, red 90%+) with a reset
+  countdown (`resets in 2d 3h`). For a **working** account, when the
+  reset time arrives it moves into the **▶ Ready to continue** section
+  at the very top with a green **Ready** badge — click/tap it to open
+  the account and continue; edit the account to set the next
+  usage/reset values and it returns to the Working section. The
+  list refreshes every minute, so an account appears there on its own
+  when its reset time comes. PC uses a date/time field in the dialog;
+  Android uses date + time pickers with a clear button.
+- **Extra / referral token tracker** (second tracker per account, for
+  e.g. Muse referral tokens beside the free limit): extra usage percent
+  (0-100, blank = not tracked) and a short note. When both trackers are
+  set, the card stays compact: one line (`Free 80% - resets in 2d 0h |
+  Referral 25%`) over two thin stacked bars (free in green/orange/red,
+  referral in purple), with notes in the tooltip (PC). With only the
+  extra tracker set, the card shows a smaller segmented bar labeled
+  **Extra**; both fields sync with the account list. Working accounts are marked in soft blue (light-blue pill/badge
+  and border).
 
 Accounts are shown in group sections (ungrouped last). On PC each group
 header collapses/expands and that state is remembered; Android shows

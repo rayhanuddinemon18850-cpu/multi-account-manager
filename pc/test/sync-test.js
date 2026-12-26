@@ -15,6 +15,9 @@ const { Store } = require('../src/store');
 const { SYNC_FILENAME, buildSyncPayload, mergeAccounts, parseSyncPayload, syncWithFolder } = require('../src/sync');
 
 function pass(msg) { console.log('PASS: ' + msg); }
+// Merge keys on updatedAt millis; cross-device edits in the same
+// millisecond would tie and keep the local copy, so nudge time forward.
+function tick() { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mam-sync-'));
 const driveFolder = path.join(tmp, 'Google Drive', 'Multi Account Manager');
 fs.mkdirSync(driveFolder, { recursive: true });
@@ -23,7 +26,10 @@ fs.mkdirSync(driveFolder, { recursive: true });
 const payload = buildSyncPayload([{
   id: 'x1', name: 'Claude - A', service: 'claude', emailLabel: 'a@example.com',
   startUrl: 'https://claude.ai', group: 'Geo', category: 'Geo',
-  color: '#DC2626', icon: 'ga', pinned: true, lastUsedAt: '2026-12-26T00:00:00.000Z',
+  color: '#DC2626', icon: 'ga', pinned: true, working: true, usagePercent: 145,
+  resetAt: '2026-12-28T10:30:00.000Z', usageNote: 'weekly limit',
+  extraUsagePercent: -5, extraUsageNote: 'referral tokens',
+  lastUsedAt: '2026-12-26T00:00:00.000Z',
   updatedAt: '2026-12-26T00:00:00.000Z',
   password: 'should-not-sync', cookies: 'should-not-sync', session: 'nope',
 }], []);
@@ -31,12 +37,18 @@ const payloadText = JSON.stringify(payload);
 assert.ok(!/password|cookie|session|should-not-sync|lastUsedAt/i.test(payloadText));
 assert.deepStrictEqual(
   Object.keys(payload.accounts[0]).sort(),
-  ['category', 'color', 'emailLabel', 'group', 'icon', 'id', 'name', 'pinned', 'service', 'updatedAt', 'url']);
+  ['category', 'color', 'emailLabel', 'extraUsageNote', 'extraUsagePercent', 'group', 'icon', 'id', 'name', 'pinned', 'resetAt', 'service', 'updatedAt', 'url', 'usageNote', 'usagePercent', 'working']);
 assert.strictEqual(payload.accounts[0].url, 'https://claude.ai');
 assert.strictEqual(payload.accounts[0].color, '#dc2626');
 assert.strictEqual(payload.accounts[0].icon, 'GA');
 assert.strictEqual(payload.accounts[0].pinned, true);
-pass('sync payload is account-list only (+color/icon/pinned, no lastUsedAt/secrets)');
+assert.strictEqual(payload.accounts[0].working, true);
+assert.strictEqual(payload.accounts[0].usagePercent, 100); // clamped 0-100
+assert.strictEqual(payload.accounts[0].resetAt, '2026-12-28T10:30:00.000Z');
+assert.strictEqual(payload.accounts[0].usageNote, 'weekly limit');
+assert.strictEqual(payload.accounts[0].extraUsagePercent, 0); // clamped 0-100
+assert.strictEqual(payload.accounts[0].extraUsageNote, 'referral tokens');
+pass('sync payload is account-list only (+color/icon/pinned/working/usage tracker, no lastUsedAt/secrets)');
 
 // --- merge: newer updatedAt wins, both directions ---
 const older = { id: 'a', name: 'Old name', service: 'claude', emailLabel: '', startUrl: 'https://claude.ai', group: '', category: '', updatedAt: '2026-12-26T01:00:00.000Z' };
@@ -108,12 +120,89 @@ assert.strictEqual(onPhone.color, '#16a34a');
 assert.strictEqual(onPhone.icon, 'GE');
 assert.strictEqual(onPhone.pinned, true);
 assert.strictEqual(onPhone.lastUsedAt, ''); // last-used is per-device
+tick();
 phone.togglePin(custom.id);
 syncWithFolder(phone, driveFolder);
 syncWithFolder(pc, driveFolder);
 assert.strictEqual(pc.getAccount(custom.id).pinned, false);
 assert.ok(pc.getAccount(custom.id).lastUsedAt); // local last-used survived merge
 pass('color/icon/pinned sync both ways; lastUsedAt stays local');
+
+// --- usage tracker syncs both ways; clearing propagates ---
+const tracked = pc.addAccount({
+  name: 'Claude - Tracked', service: 'claude', emailLabel: '',
+  startUrl: 'https://claude.ai', group: 'Geo',
+  usagePercent: 80, resetAt: '2026-12-28T10:30:00.000Z', usageNote: 'weekly limit',
+  extraUsagePercent: 35, extraUsageNote: 'referral tokens',
+});
+syncWithFolder(pc, driveFolder);
+syncWithFolder(phone, driveFolder);
+assert.strictEqual(phone.getAccount(tracked.id).usagePercent, 80);
+assert.strictEqual(phone.getAccount(tracked.id).resetAt, '2026-12-28T10:30:00.000Z');
+assert.strictEqual(phone.getAccount(tracked.id).usageNote, 'weekly limit');
+assert.strictEqual(phone.getAccount(tracked.id).extraUsagePercent, 35);
+assert.strictEqual(phone.getAccount(tracked.id).extraUsageNote, 'referral tokens');
+// Edit tracker on phone (percent + note), sync back to PC.
+tick();
+const phoneCopy = phone.getAccount(tracked.id);
+phone.updateAccount(tracked.id, { ...phoneCopy, usagePercent: 95, usageNote: 'almost out', extraUsagePercent: 60, extraUsageNote: 'referral half gone' });
+syncWithFolder(phone, driveFolder);
+syncWithFolder(pc, driveFolder);
+assert.strictEqual(pc.getAccount(tracked.id).usagePercent, 95);
+assert.strictEqual(pc.getAccount(tracked.id).usageNote, 'almost out');
+assert.strictEqual(pc.getAccount(tracked.id).resetAt, '2026-12-28T10:30:00.000Z');
+assert.strictEqual(pc.getAccount(tracked.id).extraUsagePercent, 60);
+assert.strictEqual(pc.getAccount(tracked.id).extraUsageNote, 'referral half gone');
+// Clearing on PC propagates (present null/'' beats older values).
+tick();
+const pcCopy = pc.getAccount(tracked.id);
+pc.updateAccount(tracked.id, { ...pcCopy, usagePercent: null, resetAt: '', usageNote: '', extraUsagePercent: null, extraUsageNote: '' });
+syncWithFolder(pc, driveFolder);
+syncWithFolder(phone, driveFolder);
+assert.strictEqual(phone.getAccount(tracked.id).usagePercent, null);
+assert.strictEqual(phone.getAccount(tracked.id).resetAt, '');
+assert.strictEqual(phone.getAccount(tracked.id).usageNote, '');
+assert.strictEqual(phone.getAccount(tracked.id).extraUsagePercent, null);
+assert.strictEqual(phone.getAccount(tracked.id).extraUsageNote, '');
+// Older sync file without tracker fields must not wipe local values.
+const legacy = mergeAccounts(
+  [{ ...pc.getAccount(tracked.id), usagePercent: 40, resetAt: '2026-12-29T00:00:00.000Z', usageNote: 'keep me', extraUsagePercent: 20, extraUsageNote: 'keep extra', updatedAt: '2026-12-26T01:00:00.000Z' }],
+  [],
+  parseSyncPayload({ accounts: [{ id: tracked.id, name: 'Claude - Tracked', service: 'claude', url: 'https://claude.ai', group: 'Geo', updatedAt: '2026-12-26T02:00:00.000Z' }] }),
+);
+assert.strictEqual(legacy.accounts[0].usagePercent, 40);
+assert.strictEqual(legacy.accounts[0].resetAt, '2026-12-29T00:00:00.000Z');
+assert.strictEqual(legacy.accounts[0].usageNote, 'keep me');
+assert.strictEqual(legacy.accounts[0].extraUsagePercent, 20);
+assert.strictEqual(legacy.accounts[0].extraUsageNote, 'keep extra');
+pass('usage + extra/referral tracker sync both ways; clear propagates; old file keeps local');
+
+// --- working set syncs both ways; old file keeps local flag ---
+tick();
+phone.toggleWorking(tracked.id);
+syncWithFolder(phone, driveFolder);
+syncWithFolder(pc, driveFolder);
+assert.strictEqual(pc.getAccount(tracked.id).working, true);
+tick();
+pc.toggleWorking(tracked.id);
+syncWithFolder(pc, driveFolder);
+syncWithFolder(phone, driveFolder);
+assert.strictEqual(phone.getAccount(tracked.id).working, false);
+// Working flag set in the Add/Edit dialog path (updateAccount) too.
+tick();
+const workCopy = pc.getAccount(tracked.id);
+pc.updateAccount(tracked.id, { ...workCopy, working: true });
+syncWithFolder(pc, driveFolder);
+syncWithFolder(phone, driveFolder);
+assert.strictEqual(phone.getAccount(tracked.id).working, true);
+// Older sync file without the working field must not wipe the local flag.
+const legacyWorking = mergeAccounts(
+  [{ ...pc.getAccount(tracked.id), working: true, updatedAt: '2026-12-26T01:00:00.000Z' }],
+  [],
+  parseSyncPayload({ accounts: [{ id: tracked.id, name: 'Claude - Tracked', service: 'claude', url: 'https://claude.ai', group: 'Geo', updatedAt: '2026-12-26T02:00:00.000Z' }] }),
+);
+assert.strictEqual(legacyWorking.accounts[0].working, true);
+pass('working flag syncs both ways (toggle + edit); old file keeps local');
 
 const settingsStore = new Store(path.join(tmp, 'settings'));
 assert.strictEqual(settingsStore.getSettings().theme, 'system');
@@ -130,6 +219,10 @@ assert.deepStrictEqual(reloaded.collapsedGroups, ['Geo']);
 assert.strictEqual(reloaded.bogus, undefined);
 settingsStore.updateSettings({ theme: 'neon' }); // invalid ignored
 assert.strictEqual(settingsStore.getSettings().theme, 'light');
+settingsStore.updateSettings({ sort: 'reset' });
+assert.strictEqual(settingsStore.getSettings().sort, 'reset');
+settingsStore.updateSettings({ sort: 'usage' });
+assert.strictEqual(settingsStore.getSettings().sort, 'usage');
 pass('settings persist locally with validation/clamping');
 
 const fileText = fs.readFileSync(path.join(driveFolder, SYNC_FILENAME), 'utf8');

@@ -10,7 +10,9 @@
 //
 // Only the account LIST is synced: id, name, service, url, group,
 // category (plus emailLabel, which is just a display label, the display
-// customization color/icon/pinned, and updatedAt for merging).
+// customization color/icon/pinned/working, the manual usage tracker
+// usagePercent/resetAt/usageNote, the extra/referral-token tracker
+// extraUsagePercent/extraUsageNote, and updatedAt for merging).
 // Passwords, session cookies, browser storage and the local lastUsedAt
 // are NEVER written to the sync file — each device signs in separately
 // and keeps its own isolated sessions.
@@ -37,6 +39,19 @@ function toIso(value) {
   return new Date(ms || Date.now()).toISOString();
 }
 
+// Usage tracker sanitizers (mirror store.js; kept local to avoid a cycle).
+function sanitizeUsagePercent(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+function sanitizeResetAt(value) {
+  if (!value) return '';
+  const ms = toMillis(value);
+  return ms ? new Date(ms).toISOString() : '';
+}
+
 // Whitelist the synced fields. Anything else on the account object
 // (createdAt, or hypothetically a password/cookie if one ever existed)
 // is deliberately left out of the sync file.
@@ -53,6 +68,12 @@ function toSyncAccount(account) {
     color: /^#[0-9a-fA-F]{6}$/.test(String(account.color || '')) ? String(account.color).toLowerCase() : '',
     icon: String(account.icon || '').trim().slice(0, 2).toUpperCase(),
     pinned: Boolean(account.pinned),
+    working: Boolean(account.working),
+    usagePercent: sanitizeUsagePercent(account.usagePercent),
+    resetAt: sanitizeResetAt(account.resetAt),
+    usageNote: String(account.usageNote || '').trim().slice(0, 80),
+    extraUsagePercent: sanitizeUsagePercent(account.extraUsagePercent),
+    extraUsageNote: String(account.extraUsageNote || '').trim().slice(0, 80),
     updatedAt: toIso(account.updatedAt || account.createdAt),
   };
 }
@@ -80,6 +101,24 @@ function fromSyncAccount(synced, local) {
       ? String(synced.icon).trim().slice(0, 2).toUpperCase()
       : String((local && local.icon) || ''),
     pinned: synced.pinned != null ? Boolean(synced.pinned) : Boolean(local && local.pinned),
+    working: synced.working != null ? Boolean(synced.working) : Boolean(local && local.working),
+    // Usage tracker syncs; absent in an older sync file = keep local,
+    // present as null/'' = cleared on the other device.
+    usagePercent: 'usagePercent' in synced
+      ? sanitizeUsagePercent(synced.usagePercent)
+      : sanitizeUsagePercent(local && local.usagePercent),
+    resetAt: 'resetAt' in synced
+      ? sanitizeResetAt(synced.resetAt)
+      : sanitizeResetAt(local && local.resetAt),
+    usageNote: synced.usageNote != null
+      ? String(synced.usageNote).trim().slice(0, 80)
+      : String((local && local.usageNote) || ''),
+    extraUsagePercent: 'extraUsagePercent' in synced
+      ? sanitizeUsagePercent(synced.extraUsagePercent)
+      : sanitizeUsagePercent(local && local.extraUsagePercent),
+    extraUsageNote: synced.extraUsageNote != null
+      ? String(synced.extraUsageNote).trim().slice(0, 80)
+      : String((local && local.extraUsageNote) || ''),
     lastUsedAt: (local && local.lastUsedAt) || '',
     createdAt: (local && local.createdAt) || toIso(synced.updatedAt),
     updatedAt: toIso(synced.updatedAt),

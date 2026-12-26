@@ -18,7 +18,9 @@ import java.time.Instant
  *
  * Only the account LIST is synced: id, name, service, url, group,
  * category (plus emailLabel, a display label, the display customization
- * color/icon/pinned, and updatedAt for merging). Passwords, session
+ * color/icon/pinned/working, the manual usage tracker
+ * usagePercent/resetAt/usageNote, the extra/referral-token tracker
+ * extraUsagePercent/extraUsageNote, and updatedAt for merging). Passwords, session
  * cookies, GeckoView storage and the local lastUsedAt are NEVER
  * written to the sync file — each device signs in separately.
  *
@@ -67,6 +69,12 @@ object DriveFolderSync {
                     .put("color", account.color)
                     .put("icon", account.icon)
                     .put("pinned", account.pinned)
+                    .put("working", account.working)
+                    .put("usagePercent", account.usagePercent ?: JSONObject.NULL)
+                    .put("resetAt", if (account.resetAt > 0) SyncTime.toIso(account.resetAt) else "")
+                    .put("usageNote", account.usageNote)
+                    .put("extraUsagePercent", account.extraUsagePercent ?: JSONObject.NULL)
+                    .put("extraUsageNote", account.extraUsageNote)
                     .put("updatedAt", SyncTime.toIso(account.updatedAt))
             )
         }
@@ -118,6 +126,16 @@ object DriveFolderSync {
                 }
                 // lastUsedAt is per-device: never let a sync overwrite it.
                 if (existing != null) remote.lastUsedAt = existing.lastUsedAt
+                // Older sync file without tracker fields: keep local values.
+                // Present-but-null/empty means cleared on the other device.
+                if (existing != null) {
+                    if (!remote.usagePercentPresent) remote.usagePercent = existing.usagePercent
+                    if (!remote.resetAtPresent) remote.resetAt = existing.resetAt
+                    if (!remote.usageNotePresent) remote.usageNote = existing.usageNote
+                    if (!remote.extraUsagePercentPresent) remote.extraUsagePercent = existing.extraUsagePercent
+                    if (!remote.extraUsageNotePresent) remote.extraUsageNote = existing.extraUsageNote
+                    if (!remote.workingPresent) remote.working = existing.working
+                }
                 byId[remote.id] = remote
             }
         }
