@@ -7,7 +7,7 @@
 // Only text near limit/reset wording is considered, so random clock
 // times elsewhere on the page do not set a bogus reset.
 
-const LIMIT_WORDS = /(limit|reset|usage|quota|try again|available again|come back)/i;
+const LIMIT_WORDS = /(limit|reset|usage|quota|try again|available|come back|out of messages|message cap)/i;
 
 function atClockTime(now, hour, minute, ampm) {
   let h = hour;
@@ -34,7 +34,7 @@ function parseResetFromText(text, nowInput) {
   // Duration form: "resets in 2 hours 15 minutes", "try again in 45 minutes",
   // "limit resets in 5 hours", "available again in 1 hour".
   const dur = body.match(
-    /(?:reset|try again|available again|come back|limit)[^.!?]{0,60}?\bin\s+(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d+)\s*(?:minutes?|mins?|m)\b)?/i);
+    /(?:reset|try again|available(?: again)?|come back|limit|quota)[^.!?]{0,60}?\b(?:in|after)\s+(?:about\s+|around\s+|approx\.?\s*)?(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d+)\s*(?:minutes?|mins?|m)\b)?/i);
   if (dur && (dur[1] || dur[2])) {
     const ms = (Number(dur[1] || 0) * 60 + Number(dur[2] || 0)) * 60000;
     if (ms > 0 && ms <= 8 * 24 * 3600000) return new Date(now.getTime() + ms).toISOString();
@@ -43,8 +43,12 @@ function parseResetFromText(text, nowInput) {
   // Clock form near limit wording: "Your limit will reset at 11:30 PM",
   // "resets at 8:00 PM", "try again at 1:15 AM", "available again at 23:30".
   const clock = body.match(
-    /(?:reset|try again|available again|come back|limit)[^.!?]{0,80}?\bat\s+(\d{1,2}):(\d{2})\s*(am|pm)?\b/i);
-  if (clock) return atClockTime(now, Number(clock[1]), Number(clock[2]), clock[3]);
+    /(?:reset|try again|available(?: again)?|come back|limit|quota)[^.!?]{0,80}?\b(tomorrow\s+)?at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+  if (clock && (clock[3] || clock[4])) {
+    const iso = atClockTime(now, Number(clock[2]), Number(clock[3] || 0), clock[4]);
+    if (iso && clock[1] && new Date(iso).getDate() === now.getDate()) return new Date(Date.parse(iso) + 86400000).toISOString();
+    return iso;
+  }
 
   // "reset time: 11:30 PM" / "resets 11:30 PM"
   const bare = body.match(
