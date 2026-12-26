@@ -311,7 +311,6 @@
     </div>
   </div>
 
-  <script src="renderer.js"></script>
   <div id="promptDialog" class="overlay hidden">
     <div class="dialog">
       <h2 id="promptTitle">Category</h2>
@@ -324,5 +323,9 @@
       </div>
     </div>
   </div>
+
+  <!-- Must stay AFTER every element renderer.js touches at load;
+       before #promptDialog it crashed the whole script (v1.1.7). -->
+  <script src="renderer.js"></script>
 </body>
 </html>
