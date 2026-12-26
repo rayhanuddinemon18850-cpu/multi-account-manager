@@ -39,7 +39,7 @@ jobs:
 
       - name: Build debug APK (arm64)
         working-directory: android
-        run: gradle :app:assembleArm64Debug --stacktrace
+        run: gradle :app:assembleArm64Debug --stacktrace && find app/build/outputs/apk -name '*.apk' -execdir mv {} Multi-Account-Manager-Android.apk \;
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -91,8 +91,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.8
-          name: Multi Account Manager v1.1.8
+          tag_name: v1.1.9
+          name: Multi Account Manager v1.1.9
           body: |
             Multi Account Manager v1.0.0
 
