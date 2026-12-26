@@ -6,7 +6,7 @@
 const assert = require('assert');
 const {
   DEFAULT_UPDATE_URL, LEGACY_UPDATE_URL, migrateUpdateUrl,
-  parseVersion, compareVersions, pickSetupAsset, evaluateRelease,
+  parseVersion, compareVersions, pickSetupAsset, evaluateRelease, checkForUpdate,
 } = require('../src/update');
 const { sanitizeSettings } = require('../src/store');
 
@@ -57,4 +57,33 @@ assert.strictEqual(
   sanitizeSettings({ updateUrl: 'not a link' }, { updateUrl: 'https://example.com/x' }).updateUrl,
   'https://example.com/x');
 
-console.log('ALL UPDATE TESTS PASSED');
+
+// 403/429 rate limit -> github.com redirect fallback (mocked, no network).
+(async () => {
+  const rateLimited = () => {
+    const e = new Error('Update check failed (HTTP 403).'); e.statusCode = 403;
+    return Promise.reject(e);
+  };
+  const loc = async (url) => {
+    assert.strictEqual(url,
+      'https://github.com/rayhanuddinemon18850-cpu/multi-account-manager/releases/latest');
+    return 'https://github.com/rayhanuddinemon18850-cpu/multi-account-manager/releases/tag/v1.1.3';
+  };
+  const r = await checkForUpdate('', '1.1.2', { fetchJson: rateLimited, fetchLocation: loc });
+  assert.strictEqual(r.updateAvailable, true);
+  assert.strictEqual(r.latestVersion, '1.1.3');
+  assert.strictEqual(r.fileName, 'Multi.Account.Manager.Setup.1.1.3.exe');
+  assert.strictEqual(r.downloadUrl,
+    'https://github.com/rayhanuddinemon18850-cpu/multi-account-manager/releases/download/v1.1.3/Multi.Account.Manager.Setup.1.1.3.exe');
+  const upToDate = await checkForUpdate('', '1.1.3', { fetchJson: rateLimited, fetchLocation: loc });
+  assert.strictEqual(upToDate.updateAvailable, false);
+  // Both fail -> friendly error, no raw HTTP code.
+  await assert.rejects(
+    checkForUpdate('', '1.1.2', {
+      fetchJson: rateLimited,
+      fetchLocation: async () => { throw new Error('boom'); },
+    }),
+    /Could not check for updates\. Please try again later\./);
+  console.log('ALL UPDATE TESTS PASSED');
+})().catch((e) => { console.error(e); process.exit(1); });
+
