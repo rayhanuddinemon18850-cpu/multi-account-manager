@@ -40,6 +40,27 @@ assert.strictEqual(parseResetFromText('Limit resets in 2h 15m.', now), new Date(
 assert.strictEqual(parseResetFromText('Try again after about 45 minutes.', now), new Date(now.getTime()+45*60000).toISOString());
 d = local(parseResetFromText('Your limit will reset at 11 PM (Asia/Dhaka).', now)); assert.strictEqual(d.getHours(),23);
 d = local(parseResetFromText('Available again tomorrow at 9:00 AM.', now)); assert.strictEqual(d.getDate(),27);
+// "Out of free messages until tomorrow" (no clock) -> next local midnight.
+for (const txt of [
+  "You're out of free messages until tomorrow.",
+  'Out of free message until tomorrow',
+  'You are out of messages until tomorrow.',
+  'No free messages left until tomorrow.',
+  'Free messages exhausted. Try again tomorrow.',
+  'Your limit resets tomorrow.',
+]) {
+  d = local(parseResetFromText(txt, now));
+  assert.strictEqual(d.getDate(), 27, txt);
+  assert.strictEqual(d.getHours(), 0, txt); assert.strictEqual(d.getMinutes(), 0, txt);
+}
+// "tomorrow morning" -> 9 AM tomorrow; explicit time still wins over plain tomorrow.
+d = local(parseResetFromText("You're out of free messages until tomorrow morning.", now));
+assert.strictEqual(d.getDate(), 27); assert.strictEqual(d.getHours(), 9);
+d = local(parseResetFromText('Out of free messages until tomorrow at 9:00 AM.', now));
+assert.strictEqual(d.getDate(), 27); assert.strictEqual(d.getHours(), 9);
+// Unrelated "tomorrow" without limit wording -> nothing.
+assert.strictEqual(parseResetFromText('See you tomorrow morning.', now), '');
+
 // No limit wording / unrelated clock -> nothing.
 assert.strictEqual(parseResetFromText('Meeting at 11:30 PM tomorrow.', now), '');
 assert.strictEqual(parseResetFromText('Hello, how can I help?', now), '');

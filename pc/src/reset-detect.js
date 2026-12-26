@@ -7,7 +7,7 @@
 // Only text near limit/reset wording is considered, so random clock
 // times elsewhere on the page do not set a bogus reset.
 
-const LIMIT_WORDS = /(limit|reset|usage|quota|try again|available|come back|out of messages|message cap)/i;
+const LIMIT_WORDS = /(limit|reset|usage|quota|try again|available|come back|out of (?:free )?messages?|message cap|free messages?)/i;
 
 function atClockTime(now, hour, minute, ampm) {
   let h = hour;
@@ -43,7 +43,7 @@ function parseResetFromText(text, nowInput) {
   // Clock form near limit wording: "Your limit will reset at 11:30 PM",
   // "resets at 8:00 PM", "try again at 1:15 AM", "available again at 23:30".
   const clock = body.match(
-    /(?:reset|try again|available(?: again)?|come back|limit|quota)[^.!?]{0,80}?\b(tomorrow\s+)?at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+    /(?:reset|try again|available(?: again)?|come back|limit|quota|out of (?:free )?messages?)[^.!?]{0,80}?\b(tomorrow\s+)?at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
   if (clock && (clock[3] || clock[4])) {
     const iso = atClockTime(now, Number(clock[2]), Number(clock[3] || 0), clock[4]);
     if (iso && clock[1] && new Date(iso).getDate() === now.getDate()) return new Date(Date.parse(iso) + 86400000).toISOString();
@@ -54,6 +54,22 @@ function parseResetFromText(text, nowInput) {
   const bare = body.match(
     /(?:reset(?:s|ting)?(?:\s+time)?)\s*(?:is\s*)?:?\s*(\d{1,2}):(\d{2})\s*(am|pm)\b/i);
   if (bare) return atClockTime(now, Number(bare[1]), Number(bare[2]), bare[3]);
+
+  // No clock time, just "until tomorrow": Claude's "You're out of free
+  // messages until tomorrow." (also singular "message", "no free messages
+  // left until tomorrow", "try again tomorrow", "resets tomorrow").
+  // Explicit times above win; here the literal reading is the start of
+  // tomorrow (next local midnight) rather than an invented 9 AM, so the
+  // account is not kept marked limited after it may already have reset.
+  // "tomorrow morning" is the one vague form mapped to 9 AM tomorrow.
+  const tom = body.match(
+    /(?:out of (?:free )?messages?|no (?:free )?messages? (?:left|remaining)|free messages? (?:exhausted|used up)|message cap|limit|quota|reset(?:s|ting)?|try again|come back|available(?: again)?)[^.!?]{0,60}?\b(?:until|till|before)?\s*tomorrow(\s+morning)?\b/i);
+  if (tom) {
+    const d = new Date(now.getTime());
+    d.setDate(d.getDate() + 1);
+    d.setHours(tom[1] ? 9 : 0, 0, 0, 0);
+    return d.toISOString();
+  }
 
   return '';
 }
