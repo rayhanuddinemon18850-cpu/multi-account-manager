@@ -15,7 +15,7 @@ function defaultSettings() {
   return {
     theme: 'system', // 'system' | 'dark' | 'light'
     accent: ACCENT_COLORS[0],
-    sort: 'pinned', // 'pinned' | 'name' | 'recent'
+    sort: 'pinned', // 'pinned' | 'name' | 'recent' | 'reset' | 'usage'
     density: 'comfortable', // 'comfortable' | 'compact'
     fontSize: 14, // px, 12-18
     sidebarWidth: 300, // px, 220-420
@@ -30,7 +30,7 @@ function sanitizeSettings(input, base) {
   const src = input || {};
   if (['system', 'dark', 'light'].includes(src.theme)) out.theme = src.theme;
   if (/^#[0-9a-fA-F]{6}$/.test(String(src.accent || ''))) out.accent = String(src.accent).toLowerCase();
-  if (['pinned', 'name', 'recent'].includes(src.sort)) out.sort = src.sort;
+  if (['pinned', 'name', 'recent', 'reset', 'usage'].includes(src.sort)) out.sort = src.sort;
   if (['comfortable', 'compact'].includes(src.density)) out.density = src.density;
   if (Number.isFinite(Number(src.fontSize))) {
     out.fontSize = Math.min(18, Math.max(12, Math.round(Number(src.fontSize))));
@@ -53,6 +53,25 @@ function sanitizeColor(value) {
 }
 function sanitizeIcon(value) {
   return String(value || '').trim().slice(0, 2).toUpperCase();
+}
+
+// Usage tracker (manual, per account): usagePercent is an integer 0-100
+// or null when not tracked; resetAt is an ISO date/time string or ''
+// when unset; usageNote is a short free-text status. All three sync
+// with the account list (see sync.js) — they are not secrets.
+function sanitizeUsagePercent(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(100, Math.max(0, Math.round(n)));
+}
+function sanitizeResetAt(value) {
+  if (!value) return '';
+  const ms = Date.parse(String(value));
+  return Number.isNaN(ms) ? '' : new Date(ms).toISOString();
+}
+function sanitizeUsageNote(value) {
+  return String(value || '').trim().slice(0, 80);
 }
 
 function emptyData() {
@@ -81,6 +100,10 @@ class Store {
             color: sanitizeColor(a.color),
             icon: sanitizeIcon(a.icon),
             pinned: Boolean(a.pinned),
+            working: Boolean(a.working),
+            usagePercent: sanitizeUsagePercent(a.usagePercent),
+            resetAt: sanitizeResetAt(a.resetAt),
+            usageNote: sanitizeUsageNote(a.usageNote),
             lastUsedAt: a.lastUsedAt || '',
             updatedAt: a.updatedAt || a.createdAt || new Date(0).toISOString(),
           })),
@@ -120,7 +143,7 @@ class Store {
     return found ? { ...found } : null;
   }
 
-  addAccount({ name, service, emailLabel, startUrl, group, color, icon, pinned }) {
+  addAccount({ name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote }) {
     const now = new Date().toISOString();
     const account = {
       id: crypto.randomUUID(),
@@ -133,6 +156,10 @@ class Store {
       color: sanitizeColor(color),
       icon: sanitizeIcon(icon),
       pinned: Boolean(pinned),
+      working: Boolean(working),
+      usagePercent: sanitizeUsagePercent(usagePercent),
+      resetAt: sanitizeResetAt(resetAt),
+      usageNote: sanitizeUsageNote(usageNote),
       lastUsedAt: '',
       createdAt: now,
       updatedAt: now,
@@ -144,7 +171,7 @@ class Store {
     return { ...account };
   }
 
-  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, pinned }) {
+  updateAccount(id, { name, service, emailLabel, startUrl, group, color, icon, pinned, working, usagePercent, resetAt, usageNote }) {
     const account = this.data.accounts.find((a) => a.id === id);
     if (!account) throw new Error('Account not found.');
     const next = {
@@ -157,6 +184,10 @@ class Store {
       color: sanitizeColor(color),
       icon: sanitizeIcon(icon),
       pinned: Boolean(pinned),
+      working: Boolean(working),
+      usagePercent: sanitizeUsagePercent(usagePercent),
+      resetAt: sanitizeResetAt(resetAt),
+      usageNote: sanitizeUsageNote(usageNote),
       updatedAt: new Date().toISOString(),
     };
     if (!next.name) throw new Error('Account name is required.');
@@ -171,6 +202,17 @@ class Store {
     const account = this.data.accounts.find((a) => a.id === id);
     if (!account) throw new Error('Account not found.');
     account.pinned = !account.pinned;
+    account.updatedAt = new Date().toISOString();
+    this.save();
+    return { ...account };
+  }
+
+  // Working-set toggle: accounts in use now. Only working accounts can
+  // enter Ready to continue; bumps updatedAt so the change syncs.
+  toggleWorking(id) {
+    const account = this.data.accounts.find((a) => a.id === id);
+    if (!account) throw new Error('Account not found.');
+    account.working = !account.working;
     account.updatedAt = new Date().toISOString();
     this.save();
     return { ...account };
@@ -265,4 +307,4 @@ class Store {
   }
 }
 
-module.exports = { Store, ACCENT_COLORS, defaultSettings, sanitizeSettings, sanitizeColor, sanitizeIcon };
+module.exports = { Store, ACCENT_COLORS, defaultSettings, sanitizeSettings, sanitizeColor, sanitizeIcon, sanitizeUsagePercent, sanitizeResetAt, sanitizeUsageNote };

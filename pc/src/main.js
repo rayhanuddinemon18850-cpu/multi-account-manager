@@ -243,6 +243,14 @@ function registerIpc() {
     return account;
   });
 
+  ipcMain.handle('accounts:toggleWorking', (_e, id) => {
+    requireUnlocked();
+    const account = store.toggleWorking(id);
+    autoSync();
+    sendState();
+    return account;
+  });
+
   ipcMain.handle('app:lock', () => {
     if (store.hasPin()) {
       unlocked = false;
