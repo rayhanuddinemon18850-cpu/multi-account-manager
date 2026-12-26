@@ -45,6 +45,15 @@
       </div>
       <button id="addBtn" class="primary wide">+ Add account</button>
       <div class="sync-box">
+        <div class="sync-title">Account sync (Firebase)</div>
+        <div id="firebaseStatus" class="sync-status">Not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync.</div>
+        <div class="sync-actions">
+          <button id="firebaseLoginBtn" class="ghost">Log in / Register</button>
+          <button id="firebaseSyncBtn" class="ghost hidden">Sync now</button>
+          <button id="firebaseLogoutBtn" class="ghost hidden">Log out</button>
+        </div>
+      </div>
+      <div class="sync-box">
         <div class="sync-title">Google Drive sync</div>
         <div id="syncStatus" class="sync-status">No sync folder chosen. Account list only — passwords/sessions never sync.</div>
         <div class="sync-actions">
@@ -187,6 +196,29 @@
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button id="settingsClose" class="primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase login / register dialog -->
+  <div id="firebaseDialog" class="dialog-backdrop hidden">
+    <div class="dialog">
+      <h2 id="firebaseDialogTitle">Log in</h2>
+      <p class="muted">Your account list (names, groups, colors, usage tracker)
+         syncs to your other devices. Passwords and logged-in sessions never
+         sync — you sign in to each service on each device.</p>
+      <label>Gmail address
+        <input id="fbEmail" type="email" placeholder="you@gmail.com" autocomplete="username" />
+      </label>
+      <label>Password
+        <input id="fbPassword" type="password" autocomplete="current-password" />
+      </label>
+      <div id="firebaseError" class="error"></div>
+      <div class="dialog-actions">
+        <button id="firebaseModeBtn" class="ghost">Need an account? Register</button>
+        <span class="spacer"></span>
+        <button id="firebaseCancel" class="ghost">Cancel</button>
+        <button id="firebaseSubmit" class="primary">Log in</button>
       </div>
     </div>
   </div>
