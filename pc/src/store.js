@@ -8,7 +8,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { DEFAULT_UPDATE_URL } = require('./update');
+const { DEFAULT_UPDATE_URL, migrateUpdateUrl } = require('./update');
 
 const ACCENT_COLORS = ['#7c5cff', '#2563eb', '#0ea5a4', '#16a34a', '#d97706', '#dc2626', '#db2777', '#64748b'];
 
@@ -22,9 +22,7 @@ function defaultSettings() {
     sidebarWidth: 300, // px, 220-420
     showEmail: true,
     collapsedGroups: [],
-    // Auto-update check link (local only, editable in Settings). The
-    // releases repo is not public yet, so checks fail quietly until the
-    // owner publishes it or pastes a working link here.
+    // Auto-update check link (local only, editable in Settings).
     updateUrl: DEFAULT_UPDATE_URL,
   };
 }
@@ -50,9 +48,13 @@ function sanitizeSettings(input, base) {
   if (typeof src.updateUrl === 'string') {
     const url = src.updateUrl.trim().slice(0, 500);
     // Empty resets to the default link; only http(s) links are kept.
+    // The pre-1.0.1 default (a repository that never existed, HTTP 404)
+    // migrates to the real public repository; custom links are kept.
     out.updateUrl = url === '' ? DEFAULT_UPDATE_URL
-      : (/^https?:\/\//i.test(url) ? url : out.updateUrl);
+      : (/^https?:\/\//i.test(url) ? migrateUpdateUrl(url) : out.updateUrl);
   }
+  // Also migrate a legacy default carried in via the base settings.
+  out.updateUrl = migrateUpdateUrl(out.updateUrl);
   return out;
 }
 
