@@ -21,8 +21,8 @@ android {
         applicationId = "com.multiaccountmanager.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 100
+        versionName = "1.0.0"
     }
 
     flavorDimensions += "abi"
@@ -58,6 +58,8 @@ android {
 }
 
 dependencies {
+    // FileProvider, used to hand a downloaded update APK to the installer.
+    implementation("androidx.core:core:1.13.1")
     "arm64Implementation"("org.mozilla.geckoview:geckoview-arm64-v8a:$geckoviewVersion")
     "armImplementation"("org.mozilla.geckoview:geckoview-armeabi-v7a:$geckoviewVersion")
     "x86_64Implementation"("org.mozilla.geckoview:geckoview-x86_64:$geckoviewVersion")
