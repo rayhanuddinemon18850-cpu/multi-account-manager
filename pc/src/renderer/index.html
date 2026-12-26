@@ -51,17 +51,11 @@
           <button id="firebaseLoginBtn" class="ghost">Log in / Register</button>
           <button id="firebaseSyncBtn" class="ghost hidden">Sync now</button>
           <button id="firebaseLogoutBtn" class="ghost hidden">Log out</button>
+          <button id="firebaseVerifyBtn" class="ghost hidden">Resend verification</button>
+          <button id="firebaseCheckVerifyBtn" class="ghost hidden">Check verification</button>
         </div>
       </div>
-      <div class="sync-box">
-        <div class="sync-title">Google Drive sync</div>
-        <div id="syncStatus" class="sync-status">No sync folder chosen. Account list only — passwords/sessions never sync.</div>
-        <div class="sync-actions">
-          <button id="syncFolderBtn" class="ghost">Choose Drive folder</button>
-          <button id="syncNowBtn" class="ghost hidden">Sync now</button>
-          <button id="syncClearBtn" class="ghost hidden" title="Stop syncing (keeps the file in Drive)">Stop</button>
-        </div>
-      </div>
+      <button id="limitResetsBtn" class="ghost wide">Limit resets</button>
       <button id="settingsBtn" class="ghost wide">&#9881; Settings</button>
       <button id="pinBtn" class="ghost wide">PIN lock settings</button>
       <button id="updateCheckBtn" class="ghost wide">Check for updates</button>
@@ -216,9 +210,24 @@
       <div id="firebaseError" class="error"></div>
       <div class="dialog-actions">
         <button id="firebaseModeBtn" class="ghost">Need an account? Register</button>
+        <button id="firebaseForgotBtn" class="ghost">Forgot password?</button>
         <span class="spacer"></span>
         <button id="firebaseCancel" class="ghost">Cancel</button>
         <button id="firebaseSubmit" class="primary">Log in</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Limit resets dialog: every account with a reset time, soonest first -->
+  <div id="limitResetsDialog" class="dialog-backdrop hidden">
+    <div class="dialog">
+      <h2>Limit resets</h2>
+      <p class="muted">Accounts with a usage limit reset time, soonest first.
+         Set usage % and reset time in each account's Edit dialog.</p>
+      <div id="limitResetsList"></div>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button id="limitResetsClose" class="primary">Close</button>
       </div>
     </div>
   </div>
