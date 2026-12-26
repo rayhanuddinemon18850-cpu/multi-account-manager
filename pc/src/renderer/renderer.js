@@ -13,6 +13,7 @@ let state = {
   locked: true, hasPin: false, accounts: [], presets: [],
   activeAccountId: null, active: null,
   sync: { folder: '', lastSyncAt: '', lastSyncError: '' },
+  firebase: { configured: false, loggedIn: false, email: '', lastSyncAt: '', lastError: '', syncing: false },
   settings: { ...DEFAULT_SETTINGS },
 };
 let editingId = null;
@@ -434,6 +435,23 @@ function render() {
     : sync.folder
       ? sync.folder + (sync.lastSyncAt ? ' · last synced ' + new Date(sync.lastSyncAt).toLocaleString() : '')
       : 'No sync folder chosen. Account list only — passwords/sessions never sync.';
+  // Firebase account-sync status.
+  const fb = state.firebase || { configured: false, loggedIn: false, email: '', lastSyncAt: '', lastError: '', syncing: false };
+  const fbStatus = $('firebaseStatus');
+  fbStatus.classList.toggle('error', Boolean(fb.lastError));
+  fbStatus.textContent = !fb.configured
+    ? 'Firebase sync is not set up yet. The app works local-only; Drive sync below still works.'
+    : fb.lastError
+      ? 'Sync error: ' + fb.lastError
+      : fb.loggedIn
+        ? fb.email + (fb.syncing ? ' · syncing...'
+          : fb.lastSyncAt ? ' · last synced ' + new Date(fb.lastSyncAt).toLocaleString()
+          : ' · account list syncs to your other devices')
+        : 'Not logged in. Log in to sync your account list to your other devices. Passwords/sessions never sync.';
+  $('firebaseLoginBtn').classList.toggle('hidden', !fb.configured || fb.loggedIn);
+  $('firebaseSyncBtn').classList.toggle('hidden', !fb.loggedIn);
+  $('firebaseLogoutBtn').classList.toggle('hidden', !fb.loggedIn);
+
   $('syncFolderBtn').textContent = sync.folder ? 'Change folder' : 'Choose Drive folder';
   $('syncNowBtn').classList.toggle('hidden', !sync.folder);
   $('syncClearBtn').classList.toggle('hidden', !sync.folder);
@@ -625,6 +643,74 @@ $('sFontSize').addEventListener('input', () => {
 $('sSidebarWidth').addEventListener('input', () => {
   $('sSidebarVal').textContent = $('sSidebarWidth').value;
   window.api.updateSettings({ sidebarWidth: Number($('sSidebarWidth').value) });
+});
+
+// ---- Firebase login / register dialog ----
+let firebaseMode = 'login'; // 'login' | 'register'
+function renderFirebaseMode() {
+  const register = firebaseMode === 'register';
+  $('firebaseDialogTitle').textContent = register ? 'Create account' : 'Log in';
+  $('firebaseSubmit').textContent = register ? 'Register' : 'Log in';
+  $('firebaseModeBtn').textContent = register
+    ? 'Already have an account? Log in' : 'Need an account? Register';
+  $('fbPassword').autocomplete = register ? 'new-password' : 'current-password';
+}
+function openFirebaseDialog() {
+  firebaseMode = 'login';
+  $('firebaseError').textContent = '';
+  $('fbPassword').value = '';
+  renderFirebaseMode();
+  $('firebaseDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
+  $('fbEmail').focus();
+}
+function closeFirebaseDialog() {
+  $('firebaseDialog').classList.add('hidden');
+  $('fbPassword').value = '';
+  window.api.setDialogOpen(false);
+}
+$('firebaseLoginBtn').addEventListener('click', openFirebaseDialog);
+$('firebaseCancel').addEventListener('click', closeFirebaseDialog);
+$('firebaseModeBtn').addEventListener('click', () => {
+  firebaseMode = firebaseMode === 'login' ? 'register' : 'login';
+  $('firebaseError').textContent = '';
+  renderFirebaseMode();
+});
+function isGmailAddress(value) {
+  return /^[a-z0-9._%+-]+@(gmail\.com|googlemail\.com)$/i.test(String(value || '').trim());
+}
+async function submitFirebase() {
+  if (!isGmailAddress($('fbEmail').value)) {
+    $('firebaseError').textContent = 'Please use a Gmail address.';
+    $('fbEmail').focus();
+    return;
+  }
+  $('firebaseSubmit').disabled = true;
+  $('firebaseError').textContent = firebaseMode === 'register' ? 'Creating account...' : 'Logging in...';
+  try {
+    if (firebaseMode === 'register') {
+      await window.api.firebaseRegister($('fbEmail').value, $('fbPassword').value);
+    } else {
+      await window.api.firebaseLogin($('fbEmail').value, $('fbPassword').value);
+    }
+    closeFirebaseDialog();
+  } catch (err) {
+    $('firebaseError').textContent = String(err.message || err)
+      .replace(/^Error invoking remote method '[^']+': Error: /, '');
+  } finally {
+    $('firebaseSubmit').disabled = false;
+  }
+}
+$('firebaseSubmit').addEventListener('click', submitFirebase);
+$('fbPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitFirebase(); });
+$('firebaseSyncBtn').addEventListener('click', async () => {
+  $('firebaseStatus').textContent = 'Syncing...';
+  try { await window.api.firebaseSyncNow(); } catch (_) { /* error shown via state */ }
+});
+$('firebaseLogoutBtn').addEventListener('click', async () => {
+  if (confirm('Log out of Firebase sync? Your accounts stay on this PC; they just stop syncing.')) {
+    await window.api.firebaseLogout();
+  }
 });
 
 // ---- PIN dialog ----
