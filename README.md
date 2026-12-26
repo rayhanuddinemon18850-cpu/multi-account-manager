@@ -155,6 +155,70 @@ account does not reappear from the other device. The sync file is a few
 KB. If the folder is unavailable (Drive paused/not mounted), local work
 continues and the sidebar shows the sync error.
 
+## Updates (auto-update check)
+
+Current version: **1.0.0** (PC `pc/package.json`, Android `versionName`
+1.0.0 / `versionCode` 100).
+
+**Nothing is public yet.** The app is ready to auto-update, but the
+releases page does not exist / is not public until the owner chooses to
+publish it. Until then, update checks simply fail quietly on startup and
+a manual check says it could not check — that is expected, not a bug.
+
+How it works for end users (once releases are published):
+
+- **PC:** the app checks for a newer version shortly after start/unlock
+  (non-blocking) and via the **Check for updates** button in the sidebar.
+  If a newer version exists, a banner says **Update available: vX.Y.Z**
+  with a **Download & Install** button. It downloads the Windows Setup
+  EXE (with progress), starts the installer, and closes the app so the
+  installer can overwrite it in place. Accounts and logged-in sessions
+  are kept — **install over the old version, never uninstall first**.
+  If there is no newer version, the button reports "You're up to date".
+- **Android:** tap **Check for updates** on the account list. If a newer
+  version exists, a dialog offers **Download & Install**; the APK is
+  downloaded and handed to Android's installer, which installs over the
+  current app and keeps accounts/logins. Android may first ask you to
+  allow this app to install updates — allow it, then tap
+  **Check for updates** again.
+- People you give the app to only install it once. After that, new
+  versions reach them through this update check; nobody needs a link.
+
+### Update URL setting
+
+Both apps have an editable **Update URL** field in Settings, stored only
+on that device. The default is:
+
+```
+https://api.github.com/repos/rayhanuddinemon18850-cpu/multi-account-manager-releases/releases/latest
+```
+
+If the releases page ever moves, paste the new "latest release" API link
+there — no rebuild needed. Clearing the field resets it to the default.
+No account, token, or password is needed: the app only reads the public
+release listing and downloads the public installer files.
+
+### Publishing a release later (maintainer)
+
+When you are ready for other people to receive updates:
+
+1. Create the repository `multi-account-manager-releases` on GitHub (or
+   make it public if it already exists). Put **only built installer
+   files** there — no source code. The source stays in its private repo.
+2. Bump the version **before building**, in both places, keeping them in
+   step: `version` in `pc/package.json` (and `pc/package-lock.json`),
+   and `versionName` + `versionCode` in `android/app/build.gradle.kts`
+   (e.g. 1.0.0/100 → 1.0.1/101 → 1.1.0/110). Android refuses to install
+   an APK whose `versionCode` is not higher than the installed one.
+3. Build the Windows Setup EXE and the Android APK (see below).
+4. In the releases repo, create a release with tag `vX.Y.Z` matching the
+   bumped version (e.g. `v1.0.1`) and attach both files: the Windows
+   installer whose name contains **Setup** and ends in `.exe`, and the
+   `.apk`. (The Portable EXE is not used for updating.)
+5. Done: installed apps see the new version on their next start or when
+   the user taps **Check for updates**, and offer to download and
+   install it over the current version.
+
 ## Running the PC app locally
 
 Requires Node.js 20+.
@@ -201,6 +265,8 @@ workflow manually from the Actions tab) and it will:
 cd pc
 # Drive-folder sync merge (plain Node, no Electron):
 node test/sync-test.js
+# Auto-update version/asset logic (plain Node, no network):
+node test/update-test.js
 # Session isolation + CRUD + PIN (headless on Linux):
 xvfb-run -a npx electron --no-sandbox test/isolation-test.js
 # Real app launch: add/switch accounts, load public Claude/Muse pages,
@@ -260,6 +326,7 @@ multi-account-manager-app/
 │   ├── src/main.js         partitions, views, IPC, PIN lock
 │   ├── src/store.js        account metadata + PIN hash (no passwords)
 │   ├── src/sync.js         Drive-folder sync: merge by id + updatedAt
+│   ├── src/update.js       auto-update check + installer download
 │   ├── src/presets.js      service presets
 │   ├── src/renderer/       sidebar + toolbar UI
 │   └── test/               isolation-test.js, ui-test.js
