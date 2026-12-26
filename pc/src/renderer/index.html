@@ -37,6 +37,15 @@
 
     <div class="sidebar-footer">
       <button id="addBtn" class="primary wide">+ Add account</button>
+      <div class="sync-box">
+        <div class="sync-title">Google Drive sync</div>
+        <div id="syncStatus" class="sync-status">No sync folder chosen. Account list only — passwords/sessions never sync.</div>
+        <div class="sync-actions">
+          <button id="syncFolderBtn" class="ghost">Choose Drive folder</button>
+          <button id="syncNowBtn" class="ghost hidden">Sync now</button>
+          <button id="syncClearBtn" class="ghost hidden" title="Stop syncing (keeps the file in Drive)">Stop</button>
+        </div>
+      </div>
       <button id="pinBtn" class="ghost wide">PIN lock settings</button>
     </div>
   </aside>
