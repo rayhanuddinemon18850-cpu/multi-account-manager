@@ -75,3 +75,28 @@ jobs:
           name: multi-account-manager-windows-exe
           path: pc/dist/*.exe
           if-no-files-found: error
+
+
+  release:
+    name: Publish v1.0.0 release
+    needs: [android, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          name: Multi Account Manager v1.0.0
+          body: |
+            Multi Account Manager v1.0.0
+
+            Download the Windows EXE or the Android APK (arm64 debug) from the assets below. Each account keeps its own separate session.
+          files: |
+            release-assets/**/*.exe
+            release-assets/**/*.apk
