@@ -275,3 +275,11 @@ body.compact .thin-usage-bar { height: 5px; }
 }
 .working-toggle:hover { color: var(--text); border-color: var(--accent); }
 .working-toggle.on { background: #dbeafe; border-color: #93c5fd; color: #1d4ed8; }
+
+/* ---------- auto-update ---------- */
+.update-banner { border: 1px solid var(--accent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.update-text { font-size: 12px; color: var(--text); line-height: 1.45; }
+.update-actions { display: flex; gap: 6px; }
+.update-actions button { padding: 6px 10px; font-size: 12px; }
+.update-status { font-size: 11px; color: var(--muted); line-height: 1.45; word-break: break-word; }
+.update-status:empty { display: none; }
