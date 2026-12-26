@@ -68,6 +68,26 @@ function resetCountdown(resetAt) {
   return 'resets in ' + Math.max(1, mins) + 'm';
 }
 
+// "Reset 11:30 PM · in 2h 15m" — clock time + countdown, shown small
+// right under the account name. Passed reset -> "Reset done".
+function resetLine(resetAt) {
+  const ms = Date.parse(resetAt || '');
+  if (Number.isNaN(ms)) return '';
+  const clock = new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const diff = ms - Date.now();
+  if (diff <= 0) return 'Reset done · ' + clock;
+  const minutes = Math.floor(diff / 60000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  const left = days > 0 ? days + 'd ' + hours + 'h'
+    : hours > 0 ? hours + 'h ' + mins + 'm'
+    : Math.max(1, mins) + 'm';
+  const day = new Date(ms).toDateString() === new Date().toDateString() ? ''
+    : new Date(ms).toLocaleDateString([], { weekday: 'short' }) + ' ';
+  return 'Reset ' + day + clock + ' · in ' + left;
+}
+
 // Working set: accounts the user is working with now. Only working
 // accounts enter Ready to continue (reset time arrived -> click to open
 // and continue, top section); working accounts still waiting for their
@@ -159,10 +179,13 @@ function renderAccountItem(account, sectionKind) {
     readyBadge.textContent = 'Ready';
     nameRow.appendChild(readyBadge);
   }
-  if (waiting) {
+  if (account.working) {
+    // Only accounts actually working get this badge (pulsing green dot).
     const workBadge = document.createElement('span');
     workBadge.className = 'working-badge';
-    workBadge.textContent = 'Working';
+    const dotEl = document.createElement('span');
+    dotEl.className = 'working-dot';
+    workBadge.append(dotEl, document.createTextNode('Working'));
     nameRow.appendChild(workBadge);
   }
   const dualUsage = account.usagePercent != null && account.extraUsagePercent != null;
@@ -175,13 +198,27 @@ function renderAccountItem(account, sectionKind) {
   meta.appendChild(nameRow);
 
   const countdown = resetCountdown(account.resetAt);
+  // Reset time line: always on the card, click to quick-set.
+  const resetBtn = document.createElement('button');
+  resetBtn.type = 'button';
+  const line = resetLine(account.resetAt);
+  resetBtn.className = 'reset-line' + (line ? '' : ' reset-line-empty')
+    + (line.startsWith('Reset done') ? ' reset-done' : '');
+  resetBtn.textContent = line ? '⏰ ' + line : '⏰ Set reset time';
+  resetBtn.title = line
+    ? 'Limit resets ' + new Date(account.resetAt).toLocaleString() + ' — click to change'
+    : 'Set when this account\'s limit resets';
+  resetBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openResetDialog(account);
+  });
+  meta.appendChild(resetBtn);
   const subEl = document.createElement('div');
   subEl.className = 'account-sub';
   if (dualUsage) {
     // Compact dual tracker (mockup): one line, then two thin bars.
     subEl.classList.add('dual-usage-line');
     subEl.textContent = 'Free ' + account.usagePercent + '%'
-      + (countdown ? ' - ' + countdown : '')
       + '  |  Referral ' + account.extraUsagePercent + '%';
     subEl.title = [preset.name,
       s.showEmail ? account.emailLabel : '',
@@ -191,7 +228,6 @@ function renderAccountItem(account, sectionKind) {
     const subParts = [s.showEmail && account.emailLabel
       ? preset.name + ' - ' + account.emailLabel
       : preset.name];
-    if (countdown) subParts.push(countdown);
     const used = formatUsageTime(account.totalUsageMs);
     if (used) subParts.push(used);
     if (account.usageNote) subParts.push(account.usageNote);
@@ -299,7 +335,7 @@ function renderAccountItem(account, sectionKind) {
   const workBtn = document.createElement('button');
   workBtn.type = 'button';
   workBtn.className = 'working-toggle' + (account.working ? ' on' : '');
-  workBtn.textContent = account.working ? '● Working' : '○ Work';
+  workBtn.textContent = account.working ? 'Stop' : '○ Work';
   workBtn.title = account.working
     ? 'Remove from working set'
     : 'Add to working set (accounts I am using now)';
@@ -747,6 +783,38 @@ $('firebaseCheckVerifyBtn').addEventListener('click', async () => {
   try { await window.api.firebaseCheckVerification(); } catch (_) { /* shown via state */ }
 });
 
+// ---- Quick reset-time dialog (clock on card) ----
+let resetDialogId = null;
+function openResetDialog(account) {
+  resetDialogId = account.id;
+  $('resetDialogTitle').textContent = 'Reset time — ' + account.name;
+  $('fQuickResetAt').value = account.resetAt ? toLocalInputValue(account.resetAt) : '';
+  $('resetDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
+}
+function closeResetDialog() {
+  $('resetDialog').classList.add('hidden');
+  window.api.setDialogOpen(false);
+  resetDialogId = null;
+}
+async function saveQuickReset(iso) {
+  if (!resetDialogId) return;
+  await window.api.setResetAt(resetDialogId, iso);
+  closeResetDialog();
+}
+document.querySelectorAll('[data-reset-hours]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const hours = Number(btn.getAttribute('data-reset-hours'));
+    saveQuickReset(new Date(Date.now() + hours * 3600000).toISOString());
+  });
+});
+$('resetSave').addEventListener('click', () => {
+  saveQuickReset($('fQuickResetAt').value
+    ? new Date($('fQuickResetAt').value).toISOString() : '');
+});
+$('resetClear').addEventListener('click', () => saveQuickReset(''));
+$('resetCancel').addEventListener('click', closeResetDialog);
+
 // ---- Limit resets view ----
 function openLimitResets() {
   const list = $('limitResetsList');
@@ -755,7 +823,7 @@ function openLimitResets() {
     .filter((a) => a.resetAt)
     .sort((a, b) => Date.parse(a.resetAt) - Date.parse(b.resetAt));
   if (!withReset.length) {
-    list.textContent = 'No accounts have a limit reset time yet. Edit an account to set usage % and reset time.';
+    list.textContent = 'No accounts have a limit reset time yet. Tap the clock on an account card to set one.';
   }
   for (const account of withReset) {
     const row = document.createElement('div');
@@ -763,8 +831,7 @@ function openLimitResets() {
     const used = formatUsageTime(account.totalUsageMs);
     row.textContent = account.name
       + (account.usagePercent != null ? ' · ' + account.usagePercent + '% used' : '')
-      + ' · ' + (resetCountdown(account.resetAt) || 'reset passed')
-      + ' (' + new Date(account.resetAt).toLocaleString() + ')'
+      + ' · ' + resetLine(account.resetAt)
       + (used ? ' · ' + used : '');
     list.appendChild(row);
   }

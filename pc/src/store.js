@@ -238,6 +238,17 @@ class Store {
     return { ...account };
   }
 
+  // Set/clear only the reset time (quick clock button + auto-detection
+  // from the account page). Bumps updatedAt so the change syncs.
+  setResetAt(id, resetAt) {
+    const account = this.data.accounts.find((a) => a.id === id);
+    if (!account) throw new Error('Account not found.');
+    account.resetAt = sanitizeResetAt(resetAt);
+    account.updatedAt = new Date().toISOString();
+    this.save();
+    return { ...account };
+  }
+
   // Record local last-used time for "recently used" sorting. Deliberately
   // does NOT bump updatedAt and is NOT synced, so merely opening an
   // account never overwrites a newer edit from the other device.

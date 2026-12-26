@@ -12,6 +12,7 @@ const { Store } = require('./store');
 const { PRESETS } = require('./presets');
 const { checkForUpdate, downloadFile } = require('./update');
 const { FirebaseSync } = require('./firebase');
+const { parseResetFromText } = require('./reset-detect');
 
 const TOOLBAR_HEIGHT = 52;
 // Sidebar width is a user setting (220-420); the renderer mirrors it in
@@ -125,7 +126,7 @@ function ensureView(account) {
   wc.on('did-navigate', refreshNav);
   wc.on('did-navigate-in-page', refreshNav);
   wc.on('did-start-loading', () => { entry.loading = true; refreshNav(); });
-  wc.on('did-stop-loading', () => { entry.loading = false; refreshNav(); });
+  wc.on('did-stop-loading', () => { entry.loading = false; refreshNav(); scanForResetTime(account.id); });
   wc.on('page-title-updated', (_e, title) => {
     entry.title = title;
     if (activeAccountId === account.id) sendState();
@@ -161,6 +162,35 @@ function ensureView(account) {
   wc.loadURL(account.startUrl);
   return entry;
 }
+
+// Auto-detect a limit reset time on the account page (Claude shows
+// "Your limit will reset at 11:30 PM" when the free limit is hit) and
+// put it on the card automatically. Scans visible text only; a parsed
+// time that differs from the saved one by >2 minutes wins.
+let resetScanBusy = false;
+async function scanForResetTime(accountId) {
+  if (resetScanBusy || !unlocked) return;
+  const entry = accountViews.get(accountId);
+  if (!entry || entry.view.webContents.isDestroyed()) return;
+  resetScanBusy = true;
+  try {
+    const text = await entry.view.webContents.executeJavaScript(
+      'document.body ? document.body.innerText.slice(0, 20000) : ""', true);
+    const iso = parseResetFromText(text);
+    if (!iso) return;
+    const account = store.getAccount(accountId);
+    if (!account) return;
+    const saved = Date.parse(account.resetAt || '');
+    if (!Number.isNaN(saved) && Math.abs(saved - Date.parse(iso)) <= 120000) return;
+    store.setResetAt(accountId, iso);
+    autoSync();
+    sendState();
+  } catch (_) { /* page not ready / navigated away: ignore */ }
+  finally { resetScanBusy = false; }
+}
+// Limit messages appear without a page load (in-page), so also rescan
+// the active account once a minute.
+setInterval(() => { if (activeAccountId) scanForResetTime(activeAccountId); }, 60000);
 
 function destroyView(accountId) {
   if (activeAccountId === accountId) { flushUsageTime(); activeSince = 0; }
@@ -360,6 +390,14 @@ function registerIpc() {
   ipcMain.handle('accounts:toggleWorking', (_e, id) => {
     requireUnlocked();
     const account = store.toggleWorking(id);
+    autoSync();
+    sendState();
+    return account;
+  });
+
+  ipcMain.handle('accounts:setResetAt', (_e, { id, resetAt }) => {
+    requireUnlocked();
+    const account = store.setResetAt(id, resetAt || '');
     autoSync();
     sendState();
     return account;
