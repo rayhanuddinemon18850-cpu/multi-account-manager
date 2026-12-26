@@ -23,11 +23,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # ubuntu-latest runners ship with the Android SDK preinstalled at
+      # $ANDROID_HOME; android-actions/setup-android@v3 fails on current
+      # runners (it asks sdkmanager for the removed "tools" package).
       - name: Install Android platform 36
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
