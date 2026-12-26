@@ -99,6 +99,18 @@
       <label class="check-row">
         <input id="fPinned" type="checkbox" /> Pin to top (favorite)
       </label>
+      <label class="check-row">
+        <input id="fWorking" type="checkbox" /> Working now (in my working set)
+      </label>
+      <label>Usage % (optional, 0-100 — blank = not tracked)
+        <input id="fUsagePercent" type="number" min="0" max="100" step="1" placeholder="e.g. 80" autocomplete="off" />
+      </label>
+      <label>Usage resets at (optional)
+        <input id="fResetAt" type="datetime-local" autocomplete="off" />
+      </label>
+      <label>Usage note / status (optional)
+        <input id="fUsageNote" type="text" maxlength="80" placeholder="e.g. weekly limit, resets Monday" autocomplete="off" />
+      </label>
       <label>Start URL
         <input id="fUrl" type="url" placeholder="https://..." autocomplete="off" />
       </label>
@@ -129,6 +141,8 @@
           <option value="pinned">Pinned first, then name</option>
           <option value="name">Name (A-Z)</option>
           <option value="recent">Recently used</option>
+          <option value="reset">Reset soonest</option>
+          <option value="usage">Usage lowest</option>
         </select>
       </label>
       <label>List density
@@ -146,8 +160,8 @@
       <label class="check-row">
         <input id="sShowEmail" type="checkbox" /> Show email label in list
       </label>
-      <p class="muted">Settings stay on this PC. Account color, icon letters
-         and pin sync with the account list.</p>
+      <p class="muted">Settings stay on this PC. Account color, icon letters,
+         pin, working set and usage tracker sync with the account list.</p>
       <div class="dialog-actions">
         <span class="spacer"></span>
         <button id="settingsClose" class="primary">Done</button>

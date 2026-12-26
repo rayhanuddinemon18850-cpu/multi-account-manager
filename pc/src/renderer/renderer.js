@@ -47,9 +47,62 @@ function applyAppearance() {
 }
 systemDark.addEventListener('change', applyAppearance);
 
+// ---- usage tracker helpers ----
+function usageClass(percent) {
+  if (percent >= 90) return 'high';
+  if (percent >= 70) return 'warn';
+  return 'ok';
+}
+
+function resetCountdown(resetAt) {
+  const ms = Date.parse(resetAt || '');
+  if (Number.isNaN(ms)) return '';
+  const diff = ms - Date.now();
+  if (diff <= 0) return 'reset passed';
+  const minutes = Math.floor(diff / 60000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const mins = minutes % 60;
+  if (days > 0) return 'resets in ' + days + 'd ' + hours + 'h';
+  if (hours > 0) return 'resets in ' + hours + 'h ' + mins + 'm';
+  return 'resets in ' + Math.max(1, mins) + 'm';
+}
+
+// Working set: accounts the user is working with now. Only working
+// accounts enter Ready to continue (reset time arrived -> click to open
+// and continue, top section); working accounts still waiting for their
+// reset sit in the Working section under it, with the countdown.
+// Non-working accounts stay in their pinned/group sections, dimmed while
+// a working set exists, so the wrong account is not clicked by mistake.
+function isReady(account) {
+  const ms = Date.parse(account.resetAt || '');
+  return Boolean(account.working) && !Number.isNaN(ms) && ms <= Date.now();
+}
+function isWaiting(account) {
+  return Boolean(account.working) && !isReady(account);
+}
+
+const USAGE_SEGMENTS = 20;
+
 // ---- sorting / grouping ----
 function compareAccounts(a, b) {
   const sort = settings().sort;
+  if (sort === 'reset') {
+    const am = Date.parse(a.resetAt || '');
+    const bm = Date.parse(b.resetAt || '');
+    const aHas = !Number.isNaN(am);
+    const bHas = !Number.isNaN(bm);
+    if (aHas && bHas && am !== bm) return am - bm; // soonest (incl. passed) first
+    if (aHas !== bHas) return aHas ? -1 : 1; // no reset time goes last
+    return a.name.localeCompare(b.name);
+  }
+  if (sort === 'usage') {
+    const aHas = a.usagePercent != null;
+    const bHas = b.usagePercent != null;
+    if (aHas && bHas && a.usagePercent !== b.usagePercent) return a.usagePercent - b.usagePercent;
+    if (aHas !== bHas) return aHas ? -1 : 1; // untracked goes last
+    return a.name.localeCompare(b.name);
+  }
   if (sort === 'recent') {
     const byRecent = String(b.lastUsedAt || '').localeCompare(String(a.lastUsedAt || ''));
     if (byRecent) return byRecent;
@@ -61,12 +114,21 @@ function compareAccounts(a, b) {
   return a.name.localeCompare(b.name);
 }
 
-function renderAccountItem(account) {
+function renderAccountItem(account, sectionKind) {
+  const ready = sectionKind === 'ready';
+  const waiting = sectionKind === 'waiting';
+  const dimmed = !account.working && state.accounts.some((a) => a.working);
   const s = settings();
   const preset = presetById(account.service);
   const item = document.createElement('div');
-  item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '');
-  item.title = 'Open ' + account.name;
+  item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '')
+    + (ready ? ' ready' : '') + (waiting ? ' waiting' : '')
+    + (dimmed ? ' dimmed' : '');
+  item.title = ready
+    ? 'Ready to continue - click to open ' + account.name
+    : waiting
+      ? 'Working - waiting for reset. Click to open ' + account.name
+      : 'Open ' + account.name;
 
   const dot = document.createElement('div');
   dot.className = 'account-dot';
@@ -75,15 +137,63 @@ function renderAccountItem(account) {
 
   const meta = document.createElement('div');
   meta.className = 'account-meta';
+
+  // Name row: name left, Ready badge + percent right (mockup style).
+  const nameRow = document.createElement('div');
+  nameRow.className = 'account-name-row';
   const nameEl = document.createElement('div');
   nameEl.className = 'account-name';
   nameEl.textContent = account.name;
+  nameRow.appendChild(nameEl);
+  if (ready) {
+    const readyBadge = document.createElement('span');
+    readyBadge.className = 'ready-badge';
+    readyBadge.textContent = 'Ready';
+    nameRow.appendChild(readyBadge);
+  }
+  if (waiting) {
+    const workBadge = document.createElement('span');
+    workBadge.className = 'working-badge';
+    workBadge.textContent = 'Working';
+    nameRow.appendChild(workBadge);
+  }
+  if (account.usagePercent != null) {
+    const pctEl = document.createElement('span');
+    pctEl.className = 'usage-percent ' + usageClass(account.usagePercent);
+    pctEl.textContent = account.usagePercent + '%';
+    nameRow.appendChild(pctEl);
+  }
+  meta.appendChild(nameRow);
+
+  // Sub line: service/email, then reset countdown and note.
+  const subParts = [s.showEmail && account.emailLabel
+    ? preset.name + ' - ' + account.emailLabel
+    : preset.name];
+  const countdown = resetCountdown(account.resetAt);
+  if (countdown) subParts.push(countdown);
+  if (account.usageNote) subParts.push(account.usageNote);
   const subEl = document.createElement('div');
   subEl.className = 'account-sub';
-  subEl.textContent = s.showEmail && account.emailLabel
-    ? preset.name + ' - ' + account.emailLabel
-    : preset.name;
-  meta.append(nameEl, subEl);
+  subEl.textContent = subParts.join(' · ');
+  subEl.title = subEl.textContent;
+  meta.appendChild(subEl);
+
+  // Segmented usage bar: 20 ticks, filled ticks = percent (5% each).
+  if (account.usagePercent != null) {
+    const cls = usageClass(account.usagePercent);
+    const bar = document.createElement('div');
+    bar.className = 'usage-segments';
+    bar.title = account.usagePercent + '% used'
+      + (countdown ? ' · ' + countdown : '')
+      + (account.usageNote ? ' · ' + account.usageNote : '');
+    const filled = Math.round(USAGE_SEGMENTS * account.usagePercent / 100);
+    for (let i = 0; i < USAGE_SEGMENTS; i++) {
+      const tick = document.createElement('span');
+      tick.className = 'usage-tick' + (i < filled ? ' filled ' + cls : '');
+      bar.appendChild(tick);
+    }
+    meta.appendChild(bar);
+  }
 
   const actions = document.createElement('div');
   actions.className = 'account-actions';
@@ -113,7 +223,20 @@ function renderAccountItem(account) {
     })
   );
 
-  item.append(dot, meta);
+  // Quick Working toggle, always visible on the card.
+  const workBtn = document.createElement('button');
+  workBtn.type = 'button';
+  workBtn.className = 'working-toggle' + (account.working ? ' on' : '');
+  workBtn.textContent = account.working ? '● Working' : '○ Work';
+  workBtn.title = account.working
+    ? 'Remove from working set'
+    : 'Add to working set (accounts I am using now)';
+  workBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.api.toggleWorking(account.id);
+  });
+
+  item.append(dot, meta, workBtn);
   if (account.pinned) {
     const star = document.createElement('span');
     star.className = 'pin-star';
@@ -154,7 +277,7 @@ function render() {
   const visible = state.accounts.filter((a) => {
     if (filter.value !== 'all' && a.service !== filter.value) return false;
     if (!query) return true;
-    return [a.name, a.emailLabel, a.group || '', presetById(a.service).name]
+    return [a.name, a.emailLabel, a.group || '', a.usageNote || '', a.working ? 'working' : '', presetById(a.service).name]
       .join(' ').toLowerCase().includes(query);
   });
 
@@ -167,16 +290,38 @@ function render() {
     list.appendChild(empty);
   }
 
-  // Sections: pinned first, then one collapsible section per group
-  // (ungrouped last). Searching shows everything expanded.
+  // Sections: Ready to continue first (working + reset time arrived;
+  // click to open and continue), then Working (working, still waiting
+  // for reset, soonest reset first), then pinned, then one collapsible
+  // section per group (ungrouped last). Working accounts leave their
+  // normal section; non-working accounts never enter Ready and are
+  // dimmed while a working set exists. Searching shows all expanded.
   const s = settings();
   const collapsed = new Set(s.collapsedGroups || []);
   const sections = [];
-  const pinned = visible.filter((a) => a.pinned).sort(compareAccounts);
+  const ready = visible.filter(isReady)
+    .sort((a, b) => Date.parse(a.resetAt) - Date.parse(b.resetAt)
+      || a.name.localeCompare(b.name));
+  if (ready.length) {
+    sections.push({ key: '__ready', title: '▶ Ready to continue', accounts: ready, kind: 'ready' });
+  }
+  const waiting = visible.filter(isWaiting).sort((a, b) => {
+    const am = Date.parse(a.resetAt || '');
+    const bm = Date.parse(b.resetAt || '');
+    const aHas = !Number.isNaN(am);
+    const bHas = !Number.isNaN(bm);
+    if (aHas && bHas && am !== bm) return am - bm; // soonest reset first
+    if (aHas !== bHas) return aHas ? -1 : 1; // no reset time goes last
+    return a.name.localeCompare(b.name);
+  });
+  if (waiting.length) {
+    sections.push({ key: '__working', title: '⏳ Working — waiting for reset', accounts: waiting, kind: 'waiting' });
+  }
+  const pinned = visible.filter((a) => a.pinned && !a.working).sort(compareAccounts);
   if (pinned.length) sections.push({ key: '__pinned', title: '★ Pinned', accounts: pinned });
   const byGroup = new Map();
   for (const account of visible) {
-    if (account.pinned) continue;
+    if (account.pinned || account.working) continue;
     const group = (account.group || '').trim();
     if (!byGroup.has(group)) byGroup.set(group, []);
     byGroup.get(group).push(account);
@@ -194,7 +339,8 @@ function render() {
   for (const section of sections) {
     const isCollapsed = !query && collapsed.has(section.key);
     const header = document.createElement('button');
-    header.className = 'group-header';
+    header.className = 'group-header' + (section.kind === 'ready' ? ' ready-header' : '')
+      + (section.kind === 'waiting' ? ' working-header' : '');
     header.title = isCollapsed ? 'Expand group' : 'Collapse group';
     const arrow = document.createElement('span');
     arrow.textContent = isCollapsed ? '▸' : '▾';
@@ -211,7 +357,9 @@ function render() {
     });
     list.appendChild(header);
     if (!isCollapsed) {
-      for (const account of section.accounts) list.appendChild(renderAccountItem(account));
+      for (const account of section.accounts) {
+        list.appendChild(renderAccountItem(account, section.kind || ''));
+      }
     }
   }
 
@@ -298,6 +446,10 @@ function openAccountDialog(account) {
   renderDialogColor();
   $('fIcon').value = account ? (account.icon || '') : '';
   $('fPinned').checked = Boolean(account && account.pinned);
+  $('fWorking').checked = Boolean(account && account.working);
+  $('fUsagePercent').value = account && account.usagePercent != null ? account.usagePercent : '';
+  $('fResetAt').value = account && account.resetAt ? toLocalInputValue(account.resetAt) : '';
+  $('fUsageNote').value = account ? (account.usageNote || '') : '';
   const groupOptions = $('groupOptions');
   groupOptions.innerHTML = '';
   for (const g of [...new Set(state.accounts.map((a) => (a.group || '').trim()).filter(Boolean))]) {
@@ -309,6 +461,15 @@ function openAccountDialog(account) {
   $('accountDialog').classList.remove('hidden');
   window.api.setDialogOpen(true);
   $('fName').focus();
+}
+
+// ISO string -> value for <input type="datetime-local"> (local time).
+function toLocalInputValue(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+    + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 }
 
 function closeAccountDialog() {
@@ -334,6 +495,10 @@ $('dialogSave').addEventListener('click', async () => {
     color: dialogColor,
     icon: $('fIcon').value,
     pinned: $('fPinned').checked,
+    working: $('fWorking').checked,
+    usagePercent: $('fUsagePercent').value === '' ? null : Number($('fUsagePercent').value),
+    resetAt: $('fResetAt').value ? new Date($('fResetAt').value).toISOString() : '',
+    usageNote: $('fUsageNote').value,
   };
   try {
     if (editingId) {
@@ -461,4 +626,8 @@ window.api.onState((next) => {
   state = next;
   render();
 });
+// Keep reset countdowns fresh.
+setInterval(() => {
+  if (state.accounts.some((a) => a.resetAt)) render();
+}, 60000);
 window.api.getState();
