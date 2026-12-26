@@ -64,6 +64,59 @@ app uses **GeckoView** (Firefox's engine):
   `onLocationChange(session, url, perms, hasUserGesture)` —
   https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSession.NavigationDelegate.html
 
+## Account sync with Firebase login (account list only)
+
+Since v1.1.0 the app has an optional username/password-style account
+system: register or log in with **email + password** (PC sidebar /
+Android account list → *Account sync (Firebase)* → **Log in /
+Register**), and the **account list** syncs through Firestore to every
+device logged in with the same email — no Drive folder needed. Log out
+any time; the local list stays on the device. Logged out (or offline)
+the app works local-only exactly as before, and Drive-folder sync
+below remains available as an alternative; both can be on at once.
+
+What syncs is the same whitelisted list as Drive sync (names, groups,
+colors, pinned/working, usage tracker, `updatedAt`; deletions travel
+as tombstones; per account the newer `updatedAt` wins). It is stored
+as one Firestore document, `users/{uid}`, holding that payload as a
+JSON string. **Passwords and logged-in sessions never sync** — the
+Firebase password is only sent to Google's auth endpoint and is never
+stored; each device keeps its own isolated sessions and signs in to
+each service separately. Only a refresh token is kept on the device
+(PC: `firebase-auth.json` in userData, encrypted with Electron
+safeStorage/OS keychain when available; Android: AES-GCM encrypted
+with an Android KeyStore key), so you stay logged in across restarts.
+
+### One-time Firebase project setup (maintainer)
+
+1. [Firebase console](https://console.firebase.google.com/) → create a
+   project (free Spark plan is plenty; no card needed).
+2. **Authentication** → Sign-in method → enable **Email/Password**.
+3. **Firestore Database** → create database (production mode).
+4. Firestore → **Rules**: each user may only touch their own document:
+
+   ```
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /users/{uid} {
+         allow read, write: if request.auth != null && request.auth.uid == uid;
+       }
+     }
+   }
+   ```
+
+5. Project settings → Your apps → add a **Web app**, copy its
+   `apiKey` and `projectId` into **both** config files (the apiKey is
+   a project identifier, not a secret — the rules above are the
+   protection):
+   - `pc/src/firebase-config.js`
+   - `android/app/src/main/java/com/multiaccountmanager/app/FirebaseConfig.kt`
+
+Until step 5 is done the shipped TODO placeholders make the app show
+"Firebase sync is not set up yet" and run local-only.
+
+
 ## Google Drive folder sync (account list only)
 
 PC and Android can share the **account list** through a separate Google
@@ -266,6 +319,8 @@ cd pc
 node test/sync-test.js
 # Auto-update version/asset logic (plain Node, no network):
 node test/update-test.js
+# Firebase account sync vs a fake REST backend (plain Node, no network):
+node test/firebase-test.js
 # Session isolation + CRUD + PIN (headless on Linux):
 xvfb-run -a npx electron --no-sandbox test/isolation-test.js
 # Real app launch: add/switch accounts, load public Claude/Muse pages,
@@ -314,7 +369,7 @@ Verified on 2026-12-26 in a Linux VM (Electron 39.8.10, Xvfb):
   file-upload/prompt delegates yet, so some upload dialogs and JS prompts in
   web pages may not work in v0.1.
 - Sessions do not sync between PC and phone (by design): sign in once on
-  each device. Only the account list syncs, via the Drive folder below.
+  each device. Only the account list syncs, via Firebase login or the Drive folder below.
 - Installers are unsigned (SmartScreen / unknown-sources warnings expected).
 
 ## Project layout
@@ -325,6 +380,8 @@ multi-account-manager-app/
 │   ├── src/main.js         partitions, views, IPC, PIN lock
 │   ├── src/store.js        account metadata + PIN hash (no passwords)
 │   ├── src/sync.js         Drive-folder sync: merge by id + updatedAt
+│   ├── src/firebase.js     Firebase Auth + Firestore REST account sync
+│   ├── src/firebase-config.js  TODO: Firebase apiKey/projectId
 │   ├── src/update.js       auto-update check + installer download
 │   ├── src/presets.js      service presets
 │   ├── src/renderer/       sidebar + toolbar UI
@@ -333,7 +390,9 @@ multi-account-manager-app/
 │   └── app/src/main/java/com/multiaccountmanager/app/
 │       ├── MainActivity.kt account list + per-account GeckoSession
 │       ├── Accounts.kt     presets, account model, SharedPreferences store
-│       └── Sync.kt         Drive-folder sync via Storage Access Framework
+│       ├── Sync.kt         Drive-folder sync via Storage Access Framework
+│       ├── FirebaseSync.kt Firebase Auth + Firestore REST account sync
+│       └── FirebaseConfig.kt   TODO: Firebase apiKey/projectId
 ├── docs/                   screenshots from the UI test
 └── .github/workflows/build.yml   APK + EXE builds (unrun)
 ```
