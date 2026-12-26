@@ -296,3 +296,25 @@ body.compact .thin-usage-bar { height: 5px; }
 .update-actions button { padding: 6px 10px; font-size: 12px; }
 .update-status { font-size: 11px; color: var(--muted); line-height: 1.45; word-break: break-word; }
 .update-status:empty { display: none; }
+
+/* ---------- reset line + working dot ---------- */
+.reset-line {
+  display: block; background: none; border: none; padding: 1px 0 0;
+  font-size: calc(var(--font-size) - 2px); font-weight: 700;
+  color: #d97706; text-align: left; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.reset-line:hover { text-decoration: underline; filter: none; }
+.reset-line-empty { color: var(--muted); font-weight: 400; opacity: 0.75; }
+.reset-line.reset-done { color: #16a34a; }
+.working-badge { display: inline-flex; align-items: center; gap: 5px; background: #dcfce7; color: #15803d; }
+.working-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #16a34a; flex: none;
+  animation: working-pulse 1.2s ease-in-out infinite;
+}
+@keyframes working-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
+.reset-presets { display: flex; gap: 8px; margin-bottom: 14px; }
+.reset-presets button { flex: 1; font-weight: 700; }

@@ -234,6 +234,30 @@
     </div>
   </div>
 
+  <!-- Quick reset-time dialog (clock on the account card) -->
+  <div id="resetDialog" class="dialog-backdrop hidden">
+    <div class="dialog">
+      <h2 id="resetDialogTitle">Reset time</h2>
+      <p class="muted">When does this account's limit reset? Claude's free
+         limit resets about 5 hours after it is hit — or tap the clock
+         time Claude shows you.</p>
+      <div class="reset-presets">
+        <button data-reset-hours="1">+1h</button>
+        <button data-reset-hours="3">+3h</button>
+        <button data-reset-hours="5">+5h</button>
+      </div>
+      <label>Or pick date / time
+        <input id="fQuickResetAt" type="datetime-local" autocomplete="off" />
+      </label>
+      <div class="dialog-actions">
+        <button id="resetClear" class="danger">Clear</button>
+        <span class="spacer"></span>
+        <button id="resetCancel" class="ghost">Cancel</button>
+        <button id="resetSave" class="primary">Save</button>
+      </div>
+    </div>
+  </div>
+
   <!-- PIN settings dialog -->
   <div id="pinDialog" class="dialog-backdrop hidden">
     <div class="dialog">
