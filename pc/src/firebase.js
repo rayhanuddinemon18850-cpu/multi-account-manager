@@ -25,6 +25,28 @@ const { FIREBASE_CONFIG, isFirebaseConfigured } = require('./firebase-config');
 const { buildSyncPayload, parseSyncPayload, mergeAccounts } = require('./sync');
 
 const AUTH_FILE = 'firebase-auth.json';
+const GMAIL_ONLY_MESSAGE = 'Please use a Gmail address.';
+
+// Only real Gmail addresses may register/log in; every other domain
+// (including temp-mail domains) is rejected before any network call.
+// googlemail.com is the same mailbox as gmail.com, and Gmail ignores
+// dots and +tags in the local part, so canonicalize all of those to
+// one address: the same person always lands on the same account.
+function normalizeGmailAddress(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  const match = /^([a-z0-9._%+-]+)@(gmail\.com|googlemail\.com)$/.exec(clean);
+  if (!match) return null;
+  const rawLocal = match[1].split('+')[0];
+  if (!rawLocal || rawLocal.startsWith('.') || rawLocal.endsWith('.')
+    || rawLocal.includes('..')) return null;
+  const local = rawLocal.replace(/\./g, '');
+  if (!local) return null;
+  return local + '@gmail.com';
+}
+
+function isGmailAddress(email) {
+  return normalizeGmailAddress(email) !== null;
+}
 
 const ERROR_MESSAGES = {
   EMAIL_EXISTS: 'An account with this email already exists. Log in instead.',
@@ -167,8 +189,9 @@ class FirebaseSync {
 
   async authenticate(action, email, password) {
     this.requireConfigured();
-    const cleanEmail = String(email || '').trim();
-    if (!cleanEmail) throw new Error('Enter your email.');
+    if (!String(email || '').trim()) throw new Error('Enter your email.');
+    const cleanEmail = normalizeGmailAddress(email);
+    if (!cleanEmail) throw new Error(GMAIL_ONLY_MESSAGE);
     if (!password) throw new Error('Enter a password.');
     const { ok, body } = await this.requestJson(this.authUrl(action), {
       method: 'POST',
@@ -294,4 +317,4 @@ class FirebaseSync {
   }
 }
 
-module.exports = { FirebaseSync, friendlyError, AUTH_FILE };
+module.exports = { FirebaseSync, friendlyError, AUTH_FILE, normalizeGmailAddress, isGmailAddress, GMAIL_ONLY_MESSAGE };
