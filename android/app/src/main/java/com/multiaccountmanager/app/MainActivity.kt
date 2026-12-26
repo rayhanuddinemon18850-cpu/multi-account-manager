@@ -401,8 +401,14 @@ class MainActivity : Activity() {
     private fun buildListScreen(): LinearLayout {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(20), dp(18), dp(16))
+            setPadding(dp(18), dp(20), dp(18), dp(28))
             setBackgroundColor(bg)
+            // Keep footer above phone back/menu navigation bar (mockup2).
+            setOnApplyWindowInsetsListener { v, insets ->
+                @Suppress("DEPRECATION")
+                v.setPadding(dp(18), dp(20), dp(18), dp(16) + insets.systemWindowInsetBottom)
+                insets
+            }
         }
         val titleRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -590,7 +596,6 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bottomRow.addView(footerIcon("⬆", "Updates") { checkForUpdates() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        layout.addView(bottomRow)
         layout.addView(Button(this).apply {
             text = "+  Add account"
             textSize = settings.fontSize.toFloat()
@@ -618,6 +623,7 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
 
+        layout.addView(bottomRow)
         return layout
     }
 
@@ -780,7 +786,7 @@ class MainActivity : Activity() {
      */
     private fun buildRows(visible: List<Account>): List<Row> {
         val result = mutableListOf<Row>()
-        val ready = if (settings.readyFirst) visible.filter { isReady(it) } else emptyList()
+        val ready: List<Account> = (if (settings.readyFirst) visible.filter { isReady(it) } else emptyList<Account>())
             .sortedWith(compareBy<Account> { it.resetAt }.thenBy { it.name.lowercase() })
         if (ready.isNotEmpty()) {
             result.add(Row.Header("▶ Ready to continue", ready.size, kind = "ready"))
