@@ -241,11 +241,13 @@ class FirebaseSync(context: Context) {
             val docUrl = "https://firestore.googleapis.com/v1/projects/" +
                 "${enc(FirebaseConfig.PROJECT_ID)}/databases/(default)/documents/users/${enc(uid)}"
             val (getStatus, getJson) = requestJson(docUrl, bearer = token)
+            var remoteRaw = ""
             val remote: Pair<List<Account>, List<Tombstone>> = when {
                 getStatus == 404 -> emptyList<Account>() to emptyList() // first sync
                 getStatus in 200..299 -> {
                     val raw = getJson?.optJSONObject("fields")
                         ?.optJSONObject("payload")?.optString("stringValue") ?: ""
+                    remoteRaw = raw
                     AccountListSync.parsePayload(raw)
                 }
                 else -> throw IllegalStateException(
@@ -263,7 +265,23 @@ class FirebaseSync(context: Context) {
             store.save(accounts)
             store.saveTombstones(merged.tombstones)
 
-            val payload = AccountListSync.buildPayload(merged.accounts, merged.tombstones)
+            // Meta merge: newer categories/hidden/custom-presets wins.
+            val localSettings = store.loadSettings()
+            val remoteMeta = AccountListSync.parseMeta(remoteRaw)
+            val mergedSettings = if (remoteMeta != null &&
+                remoteMeta.metaUpdatedAt > localSettings.metaUpdatedAt) {
+                localSettings.copy(
+                    categories = remoteMeta.categories,
+                    hiddenServices = remoteMeta.hiddenServices,
+                    hiddenCategories = remoteMeta.hiddenCategories,
+                    customPresets = remoteMeta.customPresets,
+                    accountOrder = remoteMeta.accountOrder,
+                    metaUpdatedAt = remoteMeta.metaUpdatedAt,
+                )
+            } else localSettings
+            store.saveSettings(mergedSettings)
+            val payload = AccountListSync.buildPayload(
+                merged.accounts, merged.tombstones, mergedSettings)
             val document = JSONObject().put(
                 "fields", JSONObject()
                     .put("version", JSONObject().put("integerValue", "1"))

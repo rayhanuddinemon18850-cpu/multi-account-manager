@@ -1,13 +1,19 @@
 package com.multiaccountmanager.app
 
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.util.Base64
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -125,6 +131,7 @@ class MainActivity : Activity() {
     private val readyRefresh = object : Runnable {
         override fun run() {
             if (::listScreen.isInitialized && listScreen.visibility == View.VISIBLE) {
+                checkResetNotifications()
                 refreshList()
             }
             readyHandler.postDelayed(this, 60_000)
@@ -199,6 +206,186 @@ class MainActivity : Activity() {
                 urlLabel.text = account.startUrl
             }
         }
+    }
+
+    private var pendingAvatarCallback: ((String) -> Unit)? = null
+    private fun decodeAvatar(avatar: String): Bitmap? {
+        if (!avatar.startsWith("data:image/")) return null
+        return try {
+            val bytes = Base64.decode(avatar.substringAfter(","), Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (e: Exception) { null }
+    }
+    @Deprecated("legacy result API, no AndroidX activity dependency")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if ((requestCode == 4712 || requestCode == 4713) && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                if (requestCode == 4712) {
+                    val payload = AccountListSync.buildPayload(accounts, store.loadTombstones(), settings)
+                        .put("kind", "multi-account-manager-backup").put("backupVersion", 1)
+                    contentResolver.openOutputStream(uri)?.use {
+                        it.write(payload.toString(2).toByteArray()) }
+                    toast("Backup saved: " + accounts.size + " accounts.")
+                } else {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.readText()
+                        ?: throw Exception("Could not read that file.")
+                    val root = JSONObject(raw)
+                    if (!root.has("accounts")) throw Exception("Not a Multi Account Manager backup.")
+                    val (remote, remoteTombs) = AccountListSync.parsePayload(raw)
+                    val merged = AccountListSync.merge(accounts, store.loadTombstones(), remote, remoteTombs)
+                    accounts = merged.accounts
+                    store.save(accounts); store.saveTombstones(merged.tombstones)
+                    AccountListSync.parseMeta(raw)?.let { meta ->
+                        if (meta.metaUpdatedAt > settings.metaUpdatedAt) {
+                            settings = settings.copy(categories = meta.categories,
+                                hiddenServices = meta.hiddenServices,
+                                hiddenCategories = meta.hiddenCategories,
+                                accountOrder = meta.accountOrder,
+                                customPresets = meta.customPresets,
+                                metaUpdatedAt = meta.metaUpdatedAt)
+                            store.saveSettings(settings)
+                        }
+                    }
+                    refreshList(); runFirebaseSync(false)
+                    toast("Imported: " + accounts.size + " accounts now. Sign in again on this device.")
+                }
+            } catch (e: Exception) { toast(e.message ?: "Backup failed.") }
+            return
+        }
+        if (requestCode != 4711 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            val input = contentResolver.openInputStream(uri) ?: return
+            val original = BitmapFactory.decodeStream(input)
+            input.close()
+            if (original == null) return
+            val side = minOf(original.width, original.height)
+            val cropped = Bitmap.createBitmap(original,
+                (original.width - side) / 2, (original.height - side) / 2, side, side)
+            val small = Bitmap.createScaledBitmap(cropped, 96, 96, true)
+            val out = java.io.ByteArrayOutputStream()
+            small.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val encoded = "data:image/jpeg;base64," +
+                Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            pendingAvatarCallback?.invoke(encoded)
+        } catch (e: Exception) { toast("Could not read that image.") }
+        pendingAvatarCallback = null
+    }
+
+    private val resetNotified = mutableSetOf<String>()
+    private fun checkResetNotifications() {
+        val now = System.currentTimeMillis()
+        for (a in accounts) {
+            if (!a.working || a.resetAt <= 0 || a.resetAt > now) continue
+            val key = a.id + "|" + a.resetAt
+            if (!resetNotified.add(key)) continue
+            try {
+                val nm = getSystemService(NotificationManager::class.java)
+                nm.createNotificationChannel(NotificationChannel(
+                    "reset", "Limit reset", NotificationManager.IMPORTANCE_DEFAULT))
+                nm.notify(key.hashCode(), Notification.Builder(this, "reset")
+                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setContentTitle("Limit reset — " + a.name)
+                    .setContentText("This account is ready to continue.")
+                    .setAutoCancel(true).build())
+            } catch (e: Exception) { /* notifications off: ignore */ }
+        }
+    }
+    private fun showStatusOverview() {
+        val now = System.currentTimeMillis()
+        val fmt = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+        val lines = accounts.map { a ->
+            val status = when {
+                a.working && a.resetAt in 1..now -> "▶ Ready"
+                a.working -> "● Working" + if (a.resetAt > 0)
+                    " · reset " + fmt.format(java.util.Date(a.resetAt)) else ""
+                else -> "○ Idle"
+            }
+            a.name + " — " + status +
+                (a.usagePercent?.let { " · $it%" } ?: "") +
+                if (a.group.isNotEmpty()) " · " + a.group else ""
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Status overview (${accounts.size} accounts)")
+            .setMessage(if (lines.isEmpty()) "No accounts yet" else lines.joinToString("\n"))
+            .setPositiveButton("OK", null).show()
+    }
+    private fun moveAccount(account: Account, delta: Int) {
+        val ids = accounts.map { it.id }
+        val order = (settings.accountOrder.filter { it in ids } +
+            ids.filter { it !in settings.accountOrder }).toMutableList()
+        val i = order.indexOf(account.id)
+        val j = (i + delta).coerceIn(0, order.size - 1)
+        if (i < 0 || i == j) return
+        order.removeAt(i); order.add(j, account.id)
+        settings = settings.copy(sort = "manual").sanitized()
+        store.saveSettings(settings)
+        saveMeta { it.copy(accountOrder = order) }
+    }
+
+    // ---- presets / categories / meta (1.1.6) ----
+    private fun allPresets(): List<Preset> = Presets.all + settings.customPresets.map {
+        Preset(it.id, it.name, it.url,
+            try { Color.parseColor(it.color) } catch (e: Exception) { Color.parseColor("#64748B") })
+    }
+    private fun visiblePresets(): List<Preset> =
+        allPresets().filter { it.id !in settings.hiddenServices }
+    private fun presetById(id: String): Preset =
+        allPresets().firstOrNull { it.id == id } ?: Presets.byId(id)
+    private fun allCategories(): List<String> =
+        (settings.categories + accounts.map { it.group.trim() })
+            .filter { it.isNotEmpty() }.distinct().sortedBy { it.lowercase() }
+    private fun saveMeta(transform: (AppSettings) -> AppSettings) {
+        settings = transform(settings).copy(metaUpdatedAt = System.currentTimeMillis()).sanitized()
+        store.saveSettings(settings)
+        refreshList()
+        runSync(showResult = false)
+    }
+    private fun promptText(title: String, hint: String, initial: String, onOk: (String) -> Unit) {
+        val input = EditText(this).apply { this.hint = hint; setText(initial) }
+        AlertDialog.Builder(this).setTitle(title).setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ -> onOk(input.text.toString().trim()) }
+            .show()
+    }
+    private fun categoryActions(category: String) {
+        AlertDialog.Builder(this).setTitle(category)
+            .setItems(arrayOf("Rename category", "Hide category",
+                "Delete category (accounts stay)")) { _, which ->
+                when (which) {
+                    0 -> promptText("Rename category", "New name", category) { name ->
+                        if (name.isNotEmpty() && name != category) {
+                            accounts.forEach {
+                                if (it.group.trim() == category) {
+                                    it.group = name
+                                    it.updatedAt = System.currentTimeMillis()
+                                }
+                            }
+                            store.save(accounts)
+                            saveMeta { it.copy(
+                                categories = (it.categories.map { c ->
+                                    if (c == category) name else c } + name).distinct(),
+                                hiddenCategories = it.hiddenCategories.map { c ->
+                                    if (c == category) name else c }) }
+                        }
+                    }
+                    1 -> saveMeta { it.copy(hiddenCategories =
+                        (it.hiddenCategories + category).distinct()) }
+                    2 -> {
+                        accounts.forEach {
+                            if (it.group.trim() == category) {
+                                it.group = ""; it.updatedAt = System.currentTimeMillis()
+                            }
+                        }
+                        store.save(accounts)
+                        saveMeta { it.copy(
+                            categories = it.categories.filter { c -> c != category },
+                            hiddenCategories = it.hiddenCategories.filter { c -> c != category }) }
+                    }
+                }
+            }.show()
     }
 
     private fun applySettings(newSettings: AppSettings) {
@@ -376,6 +563,12 @@ class MainActivity : Activity() {
         firebaseCheckVerifyButton = textLink("Check verification") { checkVerification() }
         verifyRow.addView(firebaseCheckVerifyButton)
         layout.addView(verifyRow)
+        layout.addView(TextView(this).apply {
+            text = "No verification email? Check your Spam folder."
+            textSize = 11f; setTextColor(muted)
+            visibility = if (firebase.loggedIn && !firebase.emailVerified)
+                View.VISIBLE else View.GONE
+        })
         val bottomRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(4), 0, 0)
@@ -389,6 +582,8 @@ class MainActivity : Activity() {
                 setPadding(0, dp(4), 0, dp(2))
                 setOnClickListener { action() }
             }
+        bottomRow.addView(footerIcon("📊", "Status") { showStatusOverview() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bottomRow.addView(footerIcon("⏰", "Resets") { showLimitResets() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bottomRow.addView(footerIcon("⚙", "Settings") { showSettingsDialog() },
@@ -407,6 +602,21 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(6) })
+        layout.addView(Button(this).apply {
+            text = "+  Category"
+            setTextColor(textColor)
+            background = rounded(panel, border, radiusDp = 999)
+            setPadding(dp(20), dp(6), dp(20), dp(6))
+            setOnClickListener {
+                promptText("Add category", "Category name", "") { name ->
+                    if (name.isNotEmpty()) saveMeta { it.copy(
+                        categories = (it.categories + name).distinct(),
+                        hiddenCategories = it.hiddenCategories.filter { c -> c != name }) }
+                }
+            }
+        }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(6) })
 
         return layout
     }
@@ -415,7 +625,7 @@ class MainActivity : Activity() {
     private fun rebuildChips() {
         if (!::chipRow.isInitialized) return
         chipRow.removeAllViews()
-        val services = Presets.all.filter { preset ->
+        val services = visiblePresets().filter { preset ->
             accounts.any { it.service == preset.id }
         }
         if (serviceFilter != "all" && services.none { it.id == serviceFilter }) {
@@ -458,7 +668,7 @@ class MainActivity : Activity() {
         return byService.filter {
             listOf(it.name, it.emailLabel, it.group, it.usageNote, it.extraUsageNote,
                 if (it.extraUsagePercent != null) "extra referral" else "",
-                if (it.working) "working" else "", Presets.byId(it.service).name)
+                if (it.working) "working" else "", presetById(it.service).name)
                 .joinToString(" ").lowercase().contains(query)
         }
     }
@@ -526,7 +736,16 @@ class MainActivity : Activity() {
     }
 
     private fun compareAccounts(a: Account, b: Account): Int =
-        if (settings.sort == "reset") {
+        if (settings.sort == "manual") {
+            val ai = settings.accountOrder.indexOf(a.id)
+            val bi = settings.accountOrder.indexOf(b.id)
+            when {
+                ai >= 0 && bi >= 0 -> ai.compareTo(bi)
+                ai >= 0 -> -1
+                bi >= 0 -> 1
+                else -> a.name.lowercase().compareTo(b.name.lowercase())
+            }
+        } else if (settings.sort == "reset") {
             val aHas = a.resetAt > 0
             val bHas = b.resetAt > 0
             when {
@@ -561,7 +780,7 @@ class MainActivity : Activity() {
      */
     private fun buildRows(visible: List<Account>): List<Row> {
         val result = mutableListOf<Row>()
-        val ready = visible.filter { isReady(it) }
+        val ready = if (settings.readyFirst) visible.filter { isReady(it) } else emptyList()
             .sortedWith(compareBy<Account> { it.resetAt }.thenBy { it.name.lowercase() })
         if (ready.isNotEmpty()) {
             result.add(Row.Header("▶ Ready to continue", ready.size, kind = "ready"))
@@ -587,14 +806,20 @@ class MainActivity : Activity() {
             pinned.forEach { result.add(Row.Item(it)) }
         }
         val byGroup = visible.filter { !it.pinned && !it.working }
-            .groupBy { it.group.trim() }
+            .groupBy { it.group.trim() }.toMutableMap()
+        for (cat in allCategories()) {
+            if (cat !in byGroup && cat !in settings.hiddenCategories) {
+                byGroup[cat] = emptyList()
+            }
+        }
+        settings.hiddenCategories.forEach { byGroup.remove(it) }
         val groupNames = byGroup.keys.sortedWith(
             compareBy<String> { it.isEmpty() }.thenBy { it.lowercase() }
         )
         for (group in groupNames) {
             val members = byGroup.getValue(group)
                 .sortedWith { a, b -> compareAccounts(a, b) }
-            result.add(Row.Header(group.ifEmpty { "Ungrouped" }, members.size))
+            result.add(Row.Header(group.ifEmpty { "Ungrouped" }, members.size, kind = "group:$group"))
             members.forEach { result.add(Row.Item(it)) }
         }
         return result
@@ -660,7 +885,11 @@ class MainActivity : Activity() {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 return when (val row = rows[position]) {
                     is Row.Header -> TextView(this@MainActivity).apply {
-                        text = "${row.title}   ${row.count}"
+                        text = "${row.title}   ${row.count}" +
+                            if (row.kind.startsWith("group:") && row.kind != "group:") "   ✎" else ""
+                        if (row.kind.startsWith("group:") && row.kind != "group:") {
+                            setOnClickListener { categoryActions(row.kind.removePrefix("group:")) }
+                        }
                         textSize = (settings.fontSize - 3).toFloat()
                         setTypeface(typeface, Typeface.BOLD)
                         setTextColor(when (row.kind) {
@@ -732,7 +961,7 @@ class MainActivity : Activity() {
         val ready = kind == "ready"
         val waiting = kind == "waiting"
         val dimmed = !account.working && accounts.any { it.working }
-        val preset = Presets.byId(account.service)
+        val preset = presetById(account.service)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -755,16 +984,30 @@ class MainActivity : Activity() {
             preset.color
         }
         val dotSize = if (compact) 32 else 42
-        row.addView(TextView(this).apply {
-            text = account.icon.ifEmpty { initials(account.name) }
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            setTypeface(typeface, Typeface.BOLD)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                intArrayOf(dotColor, accent)
-            ).apply { shape = GradientDrawable.OVAL }
-        }, LinearLayout.LayoutParams(dp(dotSize), dp(dotSize)).apply { rightMargin = dp(12) })
+        val avatarParams = LinearLayout.LayoutParams(dp(dotSize), dp(dotSize))
+            .apply { rightMargin = dp(12) }
+        val avatarBitmap = decodeAvatar(account.avatar)
+        if (avatarBitmap != null) {
+            row.addView(ImageView(this).apply {
+                setImageBitmap(avatarBitmap)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = "Change avatar"
+                setOnClickListener { showAccountDialog(account) }
+            }, avatarParams)
+        } else {
+            row.addView(TextView(this).apply {
+                text = account.avatar.ifEmpty { account.icon.ifEmpty { initials(account.name) } }
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                setTypeface(typeface, Typeface.BOLD)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(dotColor, accent)
+                ).apply { shape = GradientDrawable.OVAL }
+                contentDescription = "Change avatar"
+                setOnClickListener { showAccountDialog(account) }
+            }, avatarParams)
+        }
 
         val meta = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -876,7 +1119,7 @@ class MainActivity : Activity() {
                     if (settings.showEmail && account.emailLabel.isNotEmpty()) {
                         "${preset.name} - ${account.emailLabel}"
                     } else preset.name,
-                    formatUsageTime(account.totalUsageMs),
+                    formatUsageTime(todayUsageMs(account)).replace("Used", "Today"),
                     account.usageNote
                 ).filter { it.isNotEmpty() }.joinToString(" · ")
                 textSize = (settings.fontSize - 2).toFloat()
@@ -982,7 +1225,7 @@ class MainActivity : Activity() {
         val workLabel = if (account.working) "Remove from working set" else "Add to working set"
         AlertDialog.Builder(this)
             .setTitle(account.name)
-            .setItems(arrayOf("Open", workLabel, "Set reset time", pinLabel, "Edit", "Clear session / log out", "Delete")) { _, which ->
+            .setItems(arrayOf("Open", workLabel, "Set reset time", pinLabel, "Edit", "Move up", "Move down", "Clear session / log out", "Delete")) { _, which ->
                 when (which) {
                     0 -> openAccount(account)
                     1 -> toggleWorking(account)
@@ -995,8 +1238,10 @@ class MainActivity : Activity() {
                         runSync(showResult = false)
                     }
                     4 -> showAccountDialog(account)
-                    5 -> confirmClearSession(account)
-                    6 -> confirmDelete(account)
+                    5 -> moveAccount(account, -1)
+                    6 -> moveAccount(account, 1)
+                    7 -> confirmClearSession(account)
+                    8 -> confirmDelete(account)
                 }
             }
             .show()
@@ -1308,8 +1553,8 @@ class MainActivity : Activity() {
         )
         val sortSpinner = labeledSpinner(
             container, "Sort accounts",
-            listOf("Pinned first, then name", "Name (A-Z)", "Recently used", "Reset soonest", "Usage lowest"),
-            listOf("pinned", "name", "recent", "reset", "usage").indexOf(settings.sort)
+            listOf("Pinned first, then name", "Name (A-Z)", "Recently used", "Reset soonest", "Usage lowest", "Manual (move up/down)"),
+            listOf("pinned", "name", "recent", "reset", "usage", "manual").indexOf(settings.sort)
         )
         val densitySpinner = labeledSpinner(
             container, "List density",
@@ -1332,6 +1577,106 @@ class MainActivity : Activity() {
             setPadding(0, dp(12), 0, 0)
         }
         container.addView(showEmailBox)
+        val readyFirstBox = CheckBox(this).apply {
+            text = "Ready accounts sorted to top"
+            isChecked = settings.readyFirst
+        }
+        container.addView(readyFirstBox)
+        container.addView(TextView(this).apply {
+            text = "Services / presets (hide ones you don't use; add your own)"
+            setTextColor(muted); setPadding(0, dp(14), 0, dp(4))
+        })
+        val presetList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        container.addView(presetList)
+        fun renderPresetList() {
+            presetList.removeAllViews()
+            val customIds = settings.customPresets.map { it.id }.toSet()
+            for (preset in allPresets()) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(TextView(this).apply {
+                    text = preset.name + (if (preset.id in customIds) " (custom)" else "") +
+                        (if (preset.id in settings.hiddenServices) " — hidden" else "")
+                    setTextColor(textColor)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Button(this).apply {
+                    text = if (preset.id in settings.hiddenServices) "Show" else "Hide"
+                    setOnClickListener {
+                        saveMeta { s -> s.copy(hiddenServices =
+                            if (preset.id in s.hiddenServices)
+                                s.hiddenServices - preset.id
+                            else s.hiddenServices + preset.id) }
+                        renderPresetList()
+                    }
+                })
+                if (preset.id in customIds) {
+                    row.addView(Button(this).apply {
+                        text = "Delete"
+                        setOnClickListener {
+                            saveMeta { s -> s.copy(
+                                customPresets = s.customPresets.filter { it.id != preset.id },
+                                hiddenServices = s.hiddenServices - preset.id) }
+                            renderPresetList()
+                        }
+                    })
+                }
+                presetList.addView(row)
+            }
+            for (cat in settings.hiddenCategories) {
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(TextView(this).apply {
+                    text = "Category: $cat — hidden"; setTextColor(textColor)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(Button(this).apply {
+                    text = "Show"
+                    setOnClickListener {
+                        saveMeta { s -> s.copy(hiddenCategories =
+                            s.hiddenCategories.filter { it != cat }) }
+                        renderPresetList()
+                    }
+                })
+                presetList.addView(row)
+            }
+        }
+        renderPresetList()
+        container.addView(Button(this).apply {
+            text = "+ Add custom preset"
+            setOnClickListener {
+                promptText("Add custom preset", "Preset name (e.g. ChatGPT)", "") { name ->
+                    if (name.isNotEmpty()) {
+                        promptText("Add custom preset", "Start URL (https://…)", "https://") { url ->
+                            if (url.startsWith("http://") || url.startsWith("https://")) {
+                                saveMeta { s -> s.copy(customPresets = s.customPresets +
+                                    CustomPreset("custom-" + System.currentTimeMillis().toString(36),
+                                        name, url, "#64748b")) }
+                                renderPresetList()
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        container.addView(TextView(this).apply {
+            text = "Account list backup (no passwords or logins in the file)"
+            setTextColor(muted); setPadding(0, dp(14), 0, dp(4))
+        })
+        container.addView(Button(this).apply {
+            text = "Export backup"
+            setOnClickListener {
+                val stamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, "multi-account-manager-backup-$stamp.json")
+                }, 4712)
+            }
+        })
+        container.addView(Button(this).apply {
+            text = "Import backup"
+            setOnClickListener {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "application/json"
+                }, 4713)
+            }
+        })
         container.addView(TextView(this).apply {
             text = "Update URL (where the app checks for new versions)"
             setTextColor(muted)
@@ -1369,11 +1714,18 @@ class MainActivity : Activity() {
                     AppSettings(
                         theme = listOf("system", "dark", "light")[themeSpinner.selectedItemPosition],
                         accent = ACCENT_COLORS[accentSpinner.selectedItemPosition].second,
-                        sort = listOf("pinned", "name", "recent", "reset", "usage")[sortSpinner.selectedItemPosition],
+                        sort = listOf("pinned", "name", "recent", "reset", "usage", "manual")[sortSpinner.selectedItemPosition],
                         density = listOf("comfortable", "compact")[densitySpinner.selectedItemPosition],
                         fontSize = listOf(13, 15, 17, 18)[fontSpinner.selectedItemPosition],
                         showEmail = showEmailBox.isChecked,
                         updateUrl = updateUrlInput.text.toString(),
+                        categories = settings.categories,
+                        hiddenServices = settings.hiddenServices,
+                        hiddenCategories = settings.hiddenCategories,
+                        customPresets = settings.customPresets,
+                        metaUpdatedAt = settings.metaUpdatedAt,
+                        readyFirst = readyFirstBox.isChecked,
+                        accountOrder = settings.accountOrder,
                     )
                 )
             }
@@ -1389,22 +1741,72 @@ class MainActivity : Activity() {
             hint = "Display name, e.g. Claude - Geo Arena"
             setText(existing?.name ?: "")
         }
+        val serviceOptions = visiblePresets().toMutableList()
+        if (existing != null && serviceOptions.none { it.id == existing.service }) {
+            serviceOptions.add(presetById(existing.service))
+        }
         val serviceSpinner = Spinner(this).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                Presets.all.map { it.name }
+                serviceOptions.map { it.name }
             )
-            setSelection(Presets.all.indexOfFirst { it.id == (existing?.service ?: "Muse") }.coerceAtLeast(0))
+            setSelection(serviceOptions.indexOfFirst { it.id == (existing?.service ?: "Muse") }.coerceAtLeast(0))
         }
         val emailInput = EditText(this).apply {
             hint = "Email label (just a label, no password)"
             setText(existing?.emailLabel ?: "")
         }
-        val groupInput = EditText(this).apply {
-            hint = "Group / category (your own, optional)"
-            setText(existing?.group ?: "")
+        val categoryOptions = listOf("No category") + allCategories() + "+ New category…"
+        val groupSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item, categoryOptions)
+            setSelection(categoryOptions.indexOf(existing?.group?.trim() ?: "")
+                .let { if (it < 0) 0 else it })
         }
+        val groupInput = EditText(this).apply {
+            hint = "New category name"
+            visibility = View.GONE
+        }
+        groupSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                groupInput.visibility =
+                    if (categoryOptions[pos] == "+ New category…") View.VISIBLE else View.GONE
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        var dialogAvatar = existing?.avatar ?: ""
+        val avatarLabel = TextView(this).apply {
+            text = "Avatar: " + when {
+                dialogAvatar.startsWith("data:image/") -> "photo"
+                dialogAvatar.isNotEmpty() -> dialogAvatar
+                else -> "icon letters / initials"
+            }
+            setTextColor(muted); setPadding(0, dp(10), 0, 0)
+        }
+        val emojiRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("🤖","🦊","🐼","🦁","🚀","🎬","🎮","📚","🌍","⭐","🔥","🧠").forEach { emoji ->
+            emojiRow.addView(Button(this).apply {
+                text = emoji; minWidth = 0; minimumWidth = 0
+                setPadding(dp(4), dp(2), dp(4), dp(2)); background = null
+                setOnClickListener { dialogAvatar = emoji; avatarLabel.text = "Avatar: $emoji" }
+            })
+        }
+        val avatarButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        avatarButtons.addView(Button(this).apply {
+            text = "Upload photo"
+            setOnClickListener {
+                pendingAvatarCallback = { encoded ->
+                    dialogAvatar = encoded; avatarLabel.text = "Avatar: photo"
+                }
+                startActivityForResult(
+                    Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }, 4711)
+            }
+        })
+        avatarButtons.addView(Button(this).apply {
+            text = "No avatar"
+            setOnClickListener { dialogAvatar = ""; avatarLabel.text = "Avatar: icon letters / initials" }
+        })
         val colorOptions = listOf("Auto (service color)" to "") + ACCENT_COLORS
         val colorSpinner = labeledSpinner(
             container, "Icon color",
@@ -1477,7 +1879,7 @@ class MainActivity : Activity() {
         serviceSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (firstSelection) { firstSelection = false; return }
-                val preset = Presets.all[position]
+                val preset = serviceOptions[position]
                 if (preset.url.isNotEmpty()) urlInput.setText(preset.url)
                 if (nameInput.text.isBlank() && preset.id != "custom") {
                     nameInput.setText("${preset.name} - ")
@@ -1490,7 +1892,11 @@ class MainActivity : Activity() {
         container.addView(nameInput, 0)
         container.addView(serviceSpinner, 1)
         container.addView(emailInput, 2)
-        container.addView(groupInput, 3)
+        container.addView(groupSpinner, 3)
+        container.addView(groupInput, 4)
+        container.addView(avatarLabel)
+        container.addView(HorizontalScrollView(this).apply { addView(emojiRow) })
+        container.addView(avatarButtons)
         container.addView(iconInput)
         container.addView(pinnedBox)
         container.addView(workingBox)
@@ -1509,13 +1915,25 @@ class MainActivity : Activity() {
             .setPositiveButton("Save") { _, _ ->
                 val name = nameInput.text.toString().trim()
                 val url = urlInput.text.toString().trim()
-                val service = Presets.all[serviceSpinner.selectedItemPosition].id
+                val service = serviceOptions[serviceSpinner.selectedItemPosition].id
+                val group = when (val sel = categoryOptions[groupSpinner.selectedItemPosition]) {
+                    "No category" -> ""
+                    "+ New category…" -> groupInput.text.toString().trim()
+                    else -> sel
+                }
                 val color = colorOptions[colorSpinner.selectedItemPosition].second
                 val icon = Account.sanitizeIcon(iconInput.text.toString())
                 val usagePercent = Account.sanitizeUsagePercent(usagePercentInput.text.toString())
                 val usageNote = Account.sanitizeUsageNote(usageNoteInput.text.toString())
                 val extraUsagePercent = Account.sanitizeUsagePercent(extraUsagePercentInput.text.toString())
                 val extraUsageNote = Account.sanitizeUsageNote(extraUsageNoteInput.text.toString())
+                if (group.isNotEmpty() && group !in allCategories()) {
+                    settings = settings.copy(
+                        categories = (settings.categories + group).distinct(),
+                        hiddenCategories = settings.hiddenCategories.filter { it != group },
+                        metaUpdatedAt = System.currentTimeMillis()).sanitized()
+                    store.saveSettings(settings)
+                }
                 when {
                     name.isEmpty() -> toast("Account name is required.")
                     !url.startsWith("http://") && !url.startsWith("https://") ->
@@ -1526,7 +1944,8 @@ class MainActivity : Activity() {
                             service = service,
                             emailLabel = emailInput.text.toString().trim(),
                             startUrl = url,
-                            group = groupInput.text.toString().trim(),
+                            group = group,
+                            avatar = dialogAvatar,
                             color = color,
                             icon = icon,
                             pinned = pinnedBox.isChecked,
@@ -1548,7 +1967,8 @@ class MainActivity : Activity() {
                         existing.service = service
                         existing.emailLabel = emailInput.text.toString().trim()
                         existing.startUrl = url
-                        existing.group = groupInput.text.toString().trim()
+                        existing.group = group
+                        existing.avatar = dialogAvatar
                         existing.color = color
                         existing.icon = icon
                         existing.pinned = pinnedBox.isChecked
@@ -1689,6 +2109,10 @@ class MainActivity : Activity() {
         dialog.show()
     }
 
+    private fun todayUsageMs(a: Account): Long {
+        val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+        return if (a.usageDay == key) maxOf(0L, a.todayUsageMs) else 0L
+    }
     private fun formatUsageTime(ms: Long): String {
         val totalMin = ms / 60000
         if (totalMin < 1) return ""
@@ -1709,8 +2133,8 @@ class MainActivity : Activity() {
                 " · " + resetCountdown(account.resetAt).ifEmpty { "reset passed" } +
                 " (" + java.text.DateFormat.getDateTimeInstance()
                     .format(java.util.Date(account.resetAt)) + ")" +
-                formatUsageTime(account.totalUsageMs).let {
-                    if (it.isEmpty()) "" else " · $it"
+                formatUsageTime(todayUsageMs(account)).let {
+                    if (it.isEmpty()) "" else " · " + it.replace("Used", "Today")
                 }
         }
         AlertDialog.Builder(this)
@@ -1726,7 +2150,7 @@ class MainActivity : Activity() {
             try {
                 firebase.sendEmailVerification()
                 runOnUiThread {
-                    toast("Verification email sent. Open it, then tap Check verification.")
+                    toast("Verification email sent — check Spam folder if not in inbox. Then tap Check verification.")
                     refreshList()
                 }
             } catch (e: Exception) {
@@ -1860,9 +2284,23 @@ class MainActivity : Activity() {
     private fun flushUsageTime() {
         val current = currentAccount
         if (current != null && activeSince > 0) {
-            val add = System.currentTimeMillis() - activeSince
+            val end = System.currentTimeMillis()
+            val add = end - activeSince
             if (add > 0) {
                 current.totalUsageMs += add
+                var cursor = activeSince
+                val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                while (cursor < end) {
+                    val cal = Calendar.getInstance().apply { timeInMillis = cursor
+                        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+                        set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                        add(Calendar.DAY_OF_YEAR, 1) }
+                    val chunkEnd = minOf(end, cal.timeInMillis)
+                    val key = fmt.format(java.util.Date(cursor))
+                    if (current.usageDay != key) { current.usageDay = key; current.todayUsageMs = 0L }
+                    current.todayUsageMs += chunkEnd - cursor
+                    cursor = chunkEnd
+                }
                 store.save(accounts)
             }
         }
