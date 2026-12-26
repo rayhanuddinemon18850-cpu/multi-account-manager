@@ -11,7 +11,11 @@ val geckoviewVersion = "159.0.20261102144711"
 
 android {
     namespace = "com.multiaccountmanager.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.multiaccountmanager.app"
