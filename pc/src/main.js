@@ -18,6 +18,7 @@ let mainWindow = null;
 let store = null;
 let unlocked = false;
 let activeAccountId = null;
+let dialogOpen = false;
 // id -> { view, url, title, canGoBack, canGoForward, loading }
 const accountViews = new Map();
 
@@ -38,7 +39,7 @@ function layoutActiveView() {
   const entry = activeAccountId ? accountViews.get(activeAccountId) : null;
   const { width, height } = mainWindow.getContentBounds();
   for (const [id, e] of accountViews) {
-    const isActive = id === activeAccountId && unlocked;
+    const isActive = id === activeAccountId && unlocked && !dialogOpen;
     e.view.setVisible(isActive);
     if (isActive) {
       e.view.setBounds({
@@ -186,6 +187,15 @@ function registerIpc() {
     if (store.hasPin() && !store.verifyPin(currentPin)) throw new Error('Current PIN is wrong.');
     store.removePin();
     sendState();
+    return { ok: true };
+  });
+
+  // Renderer dialogs live in the main window's DOM, but the account
+  // WebContentsView is a native overlay that would cover a centered
+  // dialog. Hide the active view while any dialog is open.
+  ipcMain.handle('ui:dialog', (_e, open) => {
+    dialogOpen = !!open;
+    layoutActiveView();
     return { ok: true };
   });
 

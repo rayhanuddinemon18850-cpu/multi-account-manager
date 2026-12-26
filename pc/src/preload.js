@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   setPin: (currentPin, newPin) => ipcRenderer.invoke('pin:set', { currentPin, newPin }),
   removePin: (currentPin) => ipcRenderer.invoke('pin:remove', { currentPin }),
   lock: () => ipcRenderer.invoke('app:lock'),
+  setDialogOpen: (open) => ipcRenderer.invoke('ui:dialog', open),
   addAccount: (input) => ipcRenderer.invoke('accounts:add', input),
   updateAccount: (id, input) => ipcRenderer.invoke('accounts:update', { id, input }),
   deleteAccount: (id) => ipcRenderer.invoke('accounts:delete', id),

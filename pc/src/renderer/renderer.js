@@ -140,11 +140,13 @@ function openAccountDialog(account) {
   $('fEmail').value = account ? account.emailLabel : '';
   $('fUrl').value = account ? account.startUrl : presetById($('fService').value).url;
   $('accountDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
   $('fName').focus();
 }
 
 function closeAccountDialog() {
   $('accountDialog').classList.add('hidden');
+  window.api.setDialogOpen(false);
   editingId = null;
 }
 
@@ -185,13 +187,18 @@ function openPinDialog() {
   $('currentPinRow').classList.toggle('hidden', !state.hasPin);
   $('pinRemove').classList.toggle('hidden', !state.hasPin);
   $('pinDialog').classList.remove('hidden');
+  window.api.setDialogOpen(true);
+}
+function closePinDialog() {
+  $('pinDialog').classList.add('hidden');
+  window.api.setDialogOpen(false);
 }
 $('pinBtn').addEventListener('click', openPinDialog);
-$('pinCancel').addEventListener('click', () => $('pinDialog').classList.add('hidden'));
+$('pinCancel').addEventListener('click', closePinDialog);
 $('pinSave').addEventListener('click', async () => {
   try {
     await window.api.setPin($('fCurrentPin').value, $('fNewPin').value);
-    $('pinDialog').classList.add('hidden');
+    closePinDialog();
   } catch (err) {
     $('pinError').textContent = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '');
   }
@@ -199,7 +206,7 @@ $('pinSave').addEventListener('click', async () => {
 $('pinRemove').addEventListener('click', async () => {
   try {
     await window.api.removePin($('fCurrentPin').value);
-    $('pinDialog').classList.add('hidden');
+    closePinDialog();
   } catch (err) {
     $('pinError').textContent = String(err.message || err).replace(/^Error invoking remote method '[^']+': Error: /, '');
   }
