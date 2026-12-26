@@ -150,14 +150,16 @@ class MainActivity : Activity() {
         val query = searchInput.text.toString().trim().lowercase()
         if (query.isEmpty()) return accounts
         return accounts.filter {
-            listOf(it.name, it.emailLabel, Presets.byId(it.service).name)
+            listOf(it.name, it.emailLabel, it.group, Presets.byId(it.service).name)
                 .joinToString(" ").lowercase().contains(query)
         }
     }
 
     private fun refreshList() {
         if (!::accountListView.isInitialized) return
-        val visible = visibleAccounts()
+        val visible = visibleAccounts().sortedWith(
+            compareBy<Account> { it.group.lowercase() }.thenBy { it.name.lowercase() }
+        )
         accountListView.adapter = object : ArrayAdapter<Account>(this, 0, visible) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val account = getItem(position)!!
@@ -189,9 +191,12 @@ class MainActivity : Activity() {
                     setTextColor(textColor)
                 })
                 meta.addView(TextView(this@MainActivity).apply {
-                    text = if (account.emailLabel.isNotEmpty()) {
-                        "${preset.name} - ${account.emailLabel}"
-                    } else preset.name
+                    text = listOf(
+                        account.group,
+                        if (account.emailLabel.isNotEmpty()) {
+                            "${preset.name} - ${account.emailLabel}"
+                        } else preset.name
+                    ).filter { it.isNotEmpty() }.joinToString(" · ")
                     textSize = 13f
                     setTextColor(muted)
                 })
@@ -239,6 +244,10 @@ class MainActivity : Activity() {
             hint = "Email label (just a label, no password)"
             setText(existing?.emailLabel ?: "")
         }
+        val groupInput = EditText(this).apply {
+            hint = "Group / category (your own, optional)"
+            setText(existing?.group ?: "")
+        }
         val urlInput = EditText(this).apply {
             hint = "Start URL, https://..."
             setText(existing?.startUrl ?: Presets.byId("Muse").url)
@@ -258,6 +267,7 @@ class MainActivity : Activity() {
         container.addView(nameInput)
         container.addView(serviceSpinner)
         container.addView(emailInput)
+        container.addView(groupInput)
         container.addView(urlInput)
 
         AlertDialog.Builder(this)
@@ -278,6 +288,7 @@ class MainActivity : Activity() {
                             service = service,
                             emailLabel = emailInput.text.toString().trim(),
                             startUrl = url,
+                            group = groupInput.text.toString().trim(),
                         )
                         accounts.add(account)
                         store.save(accounts)
@@ -289,6 +300,7 @@ class MainActivity : Activity() {
                         existing.service = service
                         existing.emailLabel = emailInput.text.toString().trim()
                         existing.startUrl = url
+                        existing.group = groupInput.text.toString().trim()
                         store.save(accounts)
                         refreshList()
                     }

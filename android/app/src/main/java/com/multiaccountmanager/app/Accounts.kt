@@ -33,6 +33,7 @@ data class Account(
     var service: String,
     var emailLabel: String,
     var startUrl: String,
+    var group: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
@@ -40,6 +41,7 @@ data class Account(
         .put("service", service)
         .put("emailLabel", emailLabel)
         .put("startUrl", startUrl)
+        .put("group", group)
 
     companion object {
         fun fromJson(json: JSONObject): Account = Account(
@@ -48,6 +50,7 @@ data class Account(
             service = json.optString("service", "custom"),
             emailLabel = json.optString("emailLabel"),
             startUrl = json.optString("startUrl"),
+            group = json.optString("group"),
         )
     }
 }

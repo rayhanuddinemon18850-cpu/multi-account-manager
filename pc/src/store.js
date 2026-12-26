@@ -54,13 +54,14 @@ class Store {
     return found ? { ...found } : null;
   }
 
-  addAccount({ name, service, emailLabel, startUrl }) {
+  addAccount({ name, service, emailLabel, startUrl, group }) {
     const account = {
       id: crypto.randomUUID(),
       name: String(name || '').trim(),
       service: String(service || 'custom'),
       emailLabel: String(emailLabel || '').trim(),
       startUrl: String(startUrl || '').trim(),
+      group: String(group || '').trim(),
       createdAt: new Date().toISOString(),
     };
     if (!account.name) throw new Error('Account name is required.');
@@ -70,7 +71,7 @@ class Store {
     return { ...account };
   }
 
-  updateAccount(id, { name, service, emailLabel, startUrl }) {
+  updateAccount(id, { name, service, emailLabel, startUrl, group }) {
     const account = this.data.accounts.find((a) => a.id === id);
     if (!account) throw new Error('Account not found.');
     const next = {
@@ -78,6 +79,7 @@ class Store {
       service: String(service || 'custom'),
       emailLabel: String(emailLabel || '').trim(),
       startUrl: String(startUrl || '').trim(),
+      group: String(group || '').trim(),
     };
     if (!next.name) throw new Error('Account name is required.');
     if (!/^https?:\/\//i.test(next.startUrl)) throw new Error('Start URL must begin with http:// or https://');

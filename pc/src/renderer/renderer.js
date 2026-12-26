@@ -42,7 +42,7 @@ function render() {
   const visible = state.accounts.filter((a) => {
     if (filter.value !== 'all' && a.service !== filter.value) return false;
     if (!query) return true;
-    return [a.name, a.emailLabel, presetById(a.service).name]
+    return [a.name, a.emailLabel, a.group || '', presetById(a.service).name]
       .join(' ').toLowerCase().includes(query);
   });
 
@@ -55,7 +55,18 @@ function render() {
     list.appendChild(empty);
   }
 
-  for (const account of visible) {
+  const grouped = [...visible].sort((x, y) =>
+    (x.group || '').localeCompare(y.group || '') || x.name.localeCompare(y.name));
+  let lastGroup = null;
+  for (const account of grouped) {
+    const groupName = (account.group || '').trim();
+    if (groupName && groupName !== lastGroup) {
+      const header = document.createElement('div');
+      header.className = 'group-header';
+      header.textContent = groupName;
+      list.appendChild(header);
+    }
+    lastGroup = groupName;
     const preset = presetById(account.service);
     const item = document.createElement('div');
     item.className = 'account-item' + (account.id === state.activeAccountId ? ' active' : '');
@@ -138,6 +149,14 @@ function openAccountDialog(account) {
   fillServiceOptions(account ? account.service : 'Muse');
   $('fName').value = account ? account.name : '';
   $('fEmail').value = account ? account.emailLabel : '';
+  $('fGroup').value = account ? (account.group || '') : '';
+  const groupOptions = $('groupOptions');
+  groupOptions.innerHTML = '';
+  for (const g of [...new Set(state.accounts.map((a) => (a.group || '').trim()).filter(Boolean))]) {
+    const opt = document.createElement('option');
+    opt.value = g;
+    groupOptions.appendChild(opt);
+  }
   $('fUrl').value = account ? account.startUrl : presetById($('fService').value).url;
   $('accountDialog').classList.remove('hidden');
   window.api.setDialogOpen(true);
@@ -163,6 +182,7 @@ $('dialogSave').addEventListener('click', async () => {
     service: $('fService').value,
     emailLabel: $('fEmail').value,
     startUrl: $('fUrl').value,
+    group: $('fGroup').value,
   };
   try {
     if (editingId) {
